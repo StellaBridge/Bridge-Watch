@@ -157,3 +157,19 @@ groups:
           summary: "Redis evicting keys due to memory pressure"
           description: "Redis is evicting keys on {{ $labels.instance }} at a rate of {{ $value }} evictions/sec. Active session and rate-limiting keys may be lost."
           runbook_url: "https://github.com/StellaBridge/Bridge-Watch/blob/main/monitoring/runbooks/redis-alerts.md#rediskeyevictionsoccurring"
+
+  - name: bridge-watch-stellar-ingestion
+    interval: 30s
+    rules:
+      - alert: StellarIngestionCursorLagHigh
+        expr: max(stellar_ingestion_ledger_lag) > 100
+        for: 3m
+        labels:
+          severity: critical
+          service: ingestion
+          team: on-call
+        annotations:
+          summary: "Stellar ingestion cursor lag is critically high"
+          description: "Ingestion cursor is {{ $value }} ledgers behind Stellar network tip (>100 for 3m). Users may see stale bridge data and delayed incident alerts."
+          dashboard_url: "https://grafana.bridgewatch.local/d/bridgewatch-soroban-ingestion"
+          runbook_url: "https://github.com/StellaBridge/Bridge-Watch/blob/main/monitoring/runbooks/critical-alerts.md#stellaringestioncursorlaghigh"

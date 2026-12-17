@@ -1,0 +1,102 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "bridgewatch-api-route-latency",
+    "title": "Bridge Watch - API Route Latency",
+    "tags": ["bridge-watch", "api", "latency"],
+    "timezone": "browser",
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "30s",
+    "time": { "from": "now-6h", "to": "now" },
+    "templating": {
+      "list": [
+        {
+          "name": "datasource",
+          "type": "datasource",
+          "label": "Datasource",
+          "query": "prometheus",
+          "current": { "selected": false, "text": "Prometheus", "value": "Prometheus" }
+        },
+        {
+          "name": "route",
+          "type": "query",
+          "label": "Route",
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "query": { "query": "label_values(http_request_duration_seconds_bucket{route=~\"/api/v1.*\"}, route)", "refId": "Route" },
+          "refresh": 2,
+          "sort": 1,
+          "multi": true,
+          "includeAll": true,
+          "allValue": ".*"
+        }
+      ]
+    },
+    "panels": [
+      {
+        "type": "heatmap",
+        "title": "Request Latency Heatmap (/api/v1/*)",
+        "description": "Latency distribution for incoming /api/v1/* requests.",
+        "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "sum by (le) (rate(http_request_duration_seconds_bucket{route=~\"/api/v1.*\", route=~\"$route\"}[5m]))",
+            "format": "heatmap",
+            "legendFormat": "{{le}}"
+          }
+        ],
+        "options": { "calculate": false, "yAxis": { "unit": "s" } }
+      },
+      {
+        "type": "timeseries",
+        "title": "Top 10 Routes p95 Latency",
+        "description": "p95 request latency for top 10 routes by traffic.",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "topk(10, histogram_quantile(0.95, sum by (le, route, method) (rate(http_request_duration_seconds_bucket{route=~\"/api/v1.*\", route=~\"$route\"}[5m]))))",
+            "legendFormat": "{{method}} {{route}}"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      },
+      {
+        "type": "timeseries",
+        "title": "Top 10 Routes p99 Latency",
+        "description": "p99 request latency for top 10 routes by traffic.",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "topk(10, histogram_quantile(0.99, sum by (le, route, method) (rate(http_request_duration_seconds_bucket{route=~\"/api/v1.*\", route=~\"$route\"}[5m]))))",
+            "legendFormat": "{{method}} {{route}}"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+      },
+      {
+        "type": "timeseries",
+        "title": "4xx vs 5xx Error Rate by Route",
+        "description": "Client/server error response rates per route.",
+        "gridPos": { "h": 8, "w": 24, "x": 0, "y": 16 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "sum by (route, method) (rate(http_requests_total{route=~\"/api/v1.*\", route=~\"$route\", status_code=~\"4..\"}[5m]))",
+            "legendFormat": "4xx {{method}} {{route}}"
+          },
+          {
+            "refId": "B",
+            "expr": "sum by (route, method) (rate(http_requests_total{route=~\"/api/v1.*\", route=~\"$route\", status_code=~\"5..\"}[5m]))",
+            "legendFormat": "5xx {{method}} {{route}}"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+      }
+    ],
+    "annotations": { "list": [{ "builtIn": 1, "datasource": { "type": "grafana", "uid": "-- Grafana --" }, "enable": true, "hide": true, "iconColor": "rgba(0, 211, 255, 1)", "name": "Annotations & Alerts", "type": "dashboard" }] }
+  },
+  "overwrite": true
+}
