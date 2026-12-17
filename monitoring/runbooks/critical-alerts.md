@@ -77,3 +77,11 @@
 2. Review upstream provider health and recent error rates.
 3. Verify the breaker auto-resets after the cooldown, or reset manually if the provider recovered.
 4. Notify the bridge team channel if operations remain halted.
+
+## StellarIngestionCursorLagHigh
+
+1. Confirm `stellar_ingestion_ledger_lag` is >100 for 3+ minutes and identify affected ingestion worker/instance.
+2. Check Horizon/Soroban upstream health, RPC errors, and recent deploys touching ingestion.
+3. Inspect ingestion worker logs and cursor persistence; restart stuck worker if safe.
+4. If lag grows, pause downstream alerting noise as documented and backfill from last known good ledger cursor.
+5. Verify metric drops below 100 and dashboard `Bridge Watch - Soroban Event Ingestion` returns to normal.

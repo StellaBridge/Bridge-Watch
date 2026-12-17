@@ -1,0 +1,108 @@
+{
+  "dashboard": {
+    "id": null,
+    "uid": "bridgewatch-soroban-ingestion",
+    "title": "Bridge Watch - Soroban Event Ingestion",
+    "tags": ["bridge-watch", "soroban", "ingestion"],
+    "timezone": "browser",
+    "schemaVersion": 39,
+    "version": 1,
+    "refresh": "30s",
+    "time": { "from": "now-6h", "to": "now" },
+    "templating": {
+      "list": [
+        {
+          "name": "datasource",
+          "type": "datasource",
+          "label": "Datasource",
+          "query": "prometheus",
+          "current": { "selected": false, "text": "Prometheus", "value": "Prometheus" }
+        },
+        {
+          "name": "contract",
+          "type": "query",
+          "label": "Contract",
+          "datasource": { "type": "prometheus", "uid": "$datasource" },
+          "query": { "query": "label_values(soroban_events_ingested_total, contract_address)", "refId": "Contract" },
+          "refresh": 2,
+          "sort": 1,
+          "multi": true,
+          "includeAll": true,
+          "allValue": ".*"
+        }
+      ]
+    },
+    "panels": [
+      {
+        "type": "timeseries",
+        "title": "Events Ingested / sec by Contract",
+        "description": "Soroban contract event ingestion throughput by contract address.",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "sum by (contract_address) (rate(soroban_events_ingested_total{contract_address=~\"$contract\"}[5m]))",
+            "legendFormat": "{{contract_address}}"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+      },
+      {
+        "type": "stat",
+        "title": "Parse Failures (5m)",
+        "description": "Contract event parse failures in the last 5 minutes.",
+        "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "sum(increase(soroban_event_parse_failures_total[5m]))"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }, { "color": "red", "value": 10 }] } }, "overrides": [] }
+      },
+      {
+        "type": "gauge",
+        "title": "Event Processing Queue Lag",
+        "description": "Current Soroban event processing queue lag.",
+        "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "max(soroban_event_queue_lag)"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "short", "min": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 100 }, { "color": "red", "value": 1000 }] } }, "overrides": [] }
+      },
+      {
+        "type": "timeseries",
+        "title": "Parse Failures / min",
+        "description": "Parse failure rate over time.",
+        "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "sum(rate(soroban_event_parse_failures_total[5m])) * 60",
+            "legendFormat": "parse failures/min"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+      },
+      {
+        "type": "timeseries",
+        "title": "Top Active Topics / sec",
+        "description": "Event throughput by topic to show most active Soroban topics.",
+        "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "topk(10, sum by (topic) (rate(soroban_events_ingested_total[5m])))",
+            "legendFormat": "{{topic}}"
+          }
+        ],
+        "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+      }
+    ],
+    "annotations": { "list": [{ "builtIn": 1, "datasource": { "type": "grafana", "uid": "-- Grafana --" }, "enable": true, "hide": true, "iconColor": "rgba(0, 211, 255, 1)", "name": "Annotations & Alerts", "type": "dashboard" }] }
+  },
+  "overwrite": true
+}
