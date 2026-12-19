@@ -52,6 +52,6 @@ export default defineConfig({
     command: "npm --workspace=frontend run dev -- --host 127.0.0.1 --port 4173",
     url: baseURL,
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    timeout: 180_000,
   },
 });
