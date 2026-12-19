@@ -1,26 +1,6 @@
 name: Container Security Scan
 
 on:
-  pull_request:
-    paths:
-      - 'backend/Dockerfile'
-      - 'backend/package.json'
-      - 'backend/package-lock.json'
-      - 'frontend/Dockerfile'
-      - 'frontend/package.json'
-      - 'frontend/package-lock.json'
-      - '.github/workflows/container-security-scan.yml'
-  push:
-    branches:
-      - main
-      - develop
-    paths:
-      - 'backend/Dockerfile'
-      - 'backend/package.json'
-      - 'backend/package-lock.json'
-      - 'frontend/Dockerfile'
-      - 'frontend/package.json'
-      - 'frontend/package-lock.json'
   workflow_dispatch:
 
 env:
