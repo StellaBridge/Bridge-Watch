@@ -35,6 +35,7 @@
     "docs:schema": "node scripts/generate-schema-docs.mjs",
     "lint": "npm run lint --workspaces --if-present",
     "validate:migrations": "tsx scripts/validate-migration-checksums.ts",
+    "test:migration-rollback": "bash scripts/test-migration-rollback.sh",
     "setup": "bash scripts/setup.sh",
     "setup:quick": "bash scripts/setup.sh --skip-contracts --skip-ide -y",
     "sandbox": "NODE_ENV=sandbox tsx sandbox/seed.ts && npm run dev",
