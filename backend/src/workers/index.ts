@@ -25,6 +25,7 @@ import { processApiContractMonitor } from "./apiContractMonitor.job.js";
 import { scheduleEvmReserveAttestations } from "./evmReserveAttestation.worker.js";
 import { initWebhookPruningWorker, shutdownWebhookPruningWorker } from "./webhookPruning.worker.js";
 import { initWebhookPruningJob, shutdownWebhookPruningJob } from "../jobs/webhookPruning.job.js";
+import { processPartitionMaintenance } from "./partitionMaintenance.worker.js";
 
 export async function initJobSystem() {
   const jobQueue = JobQueue.getInstance();
@@ -97,6 +98,9 @@ export async function initJobSystem() {
         break;
       case "api-contract-monitor":
         await processApiContractMonitor(job);
+        break;
+      case "audit-partition-maintenance":
+        await processPartitionMaintenance(job.data || {});
         break;
       default:
         logger.warn({ jobName: job.name }, "Unknown job name in worker");
@@ -208,6 +212,9 @@ export async function initJobSystem() {
   // Search index incremental rebuild: every 10 minutes; full rebuild nightly at 01:00 UTC
   await jobQueue.addRepeatableJob("search-index-rebuild", { full: false }, "*/10 * * * *");
   await jobQueue.addRepeatableJob("search-index-rebuild", { full: true }, "0 1 * * *");
+
+  // Audit log partition maintenance: weekly Sunday 01:30 UTC, pre-create 3 months ahead.
+  await jobQueue.addRepeatableJob("audit-partition-maintenance", { monthsAhead: 3 }, "30 1 * * 0");
 
   // Incident SLA breach detection: every 5 minutes
   await jobQueue.addRepeatableJob("incident-sla-breach", {}, "*/5 * * * *");

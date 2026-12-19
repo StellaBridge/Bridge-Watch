@@ -190,6 +190,17 @@ jobs:
           POSTGRES_USER: bridge_watch
           POSTGRES_PASSWORD: test_password
 
+
+      - name: Check foreign key indexes
+        working-directory: backend
+        env:
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_NAME: bridge_watch_test
+          DB_USER: postgres
+          DB_PASSWORD: postgres
+        run: npx tsx ../scripts/check-foreign-key-indexes.ts
+
       - name: Run backend tests
         run: |
           set -o pipefail
