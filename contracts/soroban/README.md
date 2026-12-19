@@ -63,7 +63,26 @@ test per contract that reads and writes the critical keys.
 
 ```bash
 cd contracts/soroban && cargo test
+cd contracts/soroban && cargo test --test escrow_benchmark -- --nocapture
 cd contracts/soroban && cargo test --test fee_distribution_property_test
 cd contracts/soroban && cargo clippy -- -D warnings
 cd contracts/soroban && cargo fmt --check
 ```
+
+## Escrow resource benchmarks
+
+`tests/escrow_benchmark.rs` measures the Soroban test budget's CPU-instruction
+and memory-byte consumption for escrow deposit (`create_escrow`), release, and
+refund invocations. Each operation is measured after setup, with limits of
+10,000,000 CPU instructions and 1,000,000 memory bytes.
+
+The initial native `testutils` baselines are reported by the benchmark test and
+are recorded here after running with `--nocapture`. These estimates are useful
+for detecting regressions, but native Rust testutils can underestimate the
+costs of the equivalent deployed Wasm contract.
+
+| Operation | CPU instructions | Memory bytes |
+|-----------|-----------------:|-------------:|
+| Deposit   | 141,384          | 19,286       |
+| Release   | 172,533          | 29,232       |
+| Refund    | 170,016          | 27,968       |
