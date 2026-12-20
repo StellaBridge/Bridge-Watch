@@ -131,6 +131,33 @@ groups:
           description: "Less than 10% free space on {{ $labels.instance }} ({{ $value | humanizePercentage }} free). Clean up bloat/WAL or expand the volume."
           runbook_url: "https://github.com/StellaBridge/Bridge-Watch/blob/main/monitoring/runbooks/database-disk-full.md"
 
+  - name: bridge-watch-database
+    interval: 30s
+    rules:
+      - alert: PostgresTransactionIdWraparoundRisk
+        expr: pg_database_xid_age > 500000000
+        for: 10m
+        labels:
+          severity: warning
+          service: database
+          team: platform
+        annotations:
+          summary: "PostgreSQL transaction ID (XID) wraparound risk"
+          description: "Database {{ $labels.datname }} on {{ $labels.instance }} has datfrozenxid age {{ $value }} transactions (> 500M). Run VACUUM FREEZE before the ID approaches the 2-billion wraparound limit."
+          runbook_url: "https://github.com/StellaBridge/Bridge-Watch/blob/main/monitoring/runbooks/postgres-xid-wraparound.md"
+
+      - alert: PostgresTransactionIdWraparoundRisk
+        expr: pg_database_xid_age > 1000000000
+        for: 5m
+        labels:
+          severity: critical
+          service: database
+          team: platform
+        annotations:
+          summary: "PostgreSQL transaction ID (XID) wraparound imminent"
+          description: "Database {{ $labels.datname }} on {{ $labels.instance }} has datfrozenxid age {{ $value }} transactions (> 1B). PostgreSQL will stop accepting writes near 2B; run aggressive autovacuum and VACUUM FREEZE now."
+          runbook_url: "https://github.com/StellaBridge/Bridge-Watch/blob/main/monitoring/runbooks/postgres-xid-wraparound.md"
+
   - name: bridge-watch-redis
     interval: 30s
     rules:
