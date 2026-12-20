@@ -20,6 +20,7 @@ export default defineConfig({
       "tests/contracts/**/*.test.ts",
       "src/__tests__/routes/**/*.test.ts",
       "src/__tests__/services/**/*.test.ts",
+      "src/__tests__/middleware/**/*.test.ts",
     ],
     fileParallelism: false,
   },

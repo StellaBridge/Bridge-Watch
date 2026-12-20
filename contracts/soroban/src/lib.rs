@@ -1,6 +1,9 @@
 #![no_std]
 #![allow(clippy::too_many_arguments)]
 
+#[cfg(test)]
+extern crate std;
+
 // governance and insurance_pool are standalone contracts — only compiled for
 // tests (native target) to avoid Wasm symbol conflicts with BridgeWatchContract.
 pub mod acl;
@@ -24,6 +27,12 @@ pub mod fee_distribution;
 pub mod governance;
 #[cfg(test)]
 pub mod insurance_pool;
+// Property tests for insurance_pool live under tests/ but are compiled as an
+// in-crate module: insurance_pool is cfg(test)-only, so an external integration
+// test crate cannot import it.
+#[cfg(test)]
+#[path = "../tests/insurance_pool_property_test.rs"]
+mod insurance_pool_property_test;
 pub mod liquidity_pool;
 pub mod migration;
 #[cfg(test)]
