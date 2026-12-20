@@ -168,6 +168,7 @@ TIMESCALEDB HYPERTABLES (time-series)
 | `004_circuit_breaker.ts` | Circuit breaker triggers, pauses, recovery, whitelist, configs |
 | `005_liquidity_snapshots.ts` | liquidity_snapshots (hypertable), bridge_volume_stats |
 | `006_retention_policies.ts` | TimescaleDB 90-day retention policies on all hypertables |
+| `20261220000001_continuous_aggregate_compression_policy.ts` | TimescaleDB 7-day compression policies on continuous aggregates (`bridge_volume_hourly`, `asset_liquidity_hourly`, and other aggregate views) |
 
 ## Key Design Decisions
 
@@ -178,3 +179,60 @@ TIMESCALEDB HYPERTABLES (time-series)
 - **Audit fields** (`created_at`, `updated_at`) on all regular tables.
 - **Retention policies** keep 90 days of raw time-series data; aggregated stats (bridge_volume_stats) are retained indefinitely.
 - **ON CONFLICT DO NOTHING** in seeds makes them idempotent and safe to re-run.
+
+## TimescaleDB Compression Policies
+
+Continuous aggregate views (`bridge_volume_hourly`, `asset_liquidity_hourly`,
+`bridge_hourly_volume_rollup`, `liquidity_hourly`, `liquidity_daily`,
+`prices_hourly`, `prices_daily`, `health_scores_hourly`, `health_scores_daily`,
+`alert_events_hourly`, and `verification_results_hourly`) are configured for
+columnar compression by migration
+`20261220000001_continuous_aggregate_compression_policy.ts`.
+
+Settings applied to each existing continuous aggregate view:
+
+- `timescaledb.compress = true`
+- `timescaledb.compress_segmentby` set per view (for example `bridge_id` for
+  `bridge_volume_hourly`, `asset_code` for `asset_liquidity_hourly`)
+- `compress_after => INTERVAL '7 days'` via `add_compression_policy`
+
+The compression policy runs automatically through the TimescaleDB background
+worker. Chunks older than 7 days are compressed; newer chunks stay uncompressed
+so recent refreshes remain fast.
+
+Check that the compression jobs are registered and running:
+
+```sql
+SELECT job_id, hypertable_name, proc_name, schedule_interval, config
+FROM timescaledb_information.jobs
+WHERE proc_name = 'policy_compression'
+  AND hypertable_name IN ('bridge_volume_hourly', 'asset_liquidity_hourly');
+
+SELECT job_id, last_run_status, last_successful_finish, next_start
+FROM timescaledb_information.job_stats
+WHERE job_id IN (
+  SELECT job_id FROM timescaledb_information.jobs
+  WHERE proc_name = 'policy_compression'
+);
+```
+
+Inspect compression on chunks and compare query plans on old (compressed)
+chunks:
+
+```sql
+SELECT chunk_name, is_compressed, compression_status
+FROM timescaledb_information.chunks
+WHERE hypertable_name = 'bridge_volume_hourly'
+ORDER BY range_start DESC;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT bridge_id, bucket, total_volume
+FROM bridge_volume_hourly
+WHERE bucket >= NOW() - INTERVAL '30 days'
+ORDER BY bucket DESC
+LIMIT 100;
+```
+
+To roll back compression, run `remove_compression_policy('<view>', if_exists => TRUE)`
+and `ALTER MATERIALIZED VIEW <view> SET (timescaledb.compress = false)` (the
+migration's `down` function does this for every target view).
