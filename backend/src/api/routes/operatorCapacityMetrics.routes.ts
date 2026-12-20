@@ -22,7 +22,7 @@ export async function operatorCapacityMetricsRoutes(server: FastifyInstance) {
             metadata: { type: "object" },
           },
         },
-        response: { 201: { type: "object", properties: { snapshot: { type: "object", additionalProperties: true } } } },
+        response: { 201: { type: "object", properties: { snapshot: { type: "object" } } } },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -55,7 +55,7 @@ export async function operatorCapacityMetricsRoutes(server: FastifyInstance) {
           required: ["operatorAddress", "bridgeId"],
           properties: { operatorAddress: { type: "string" }, bridgeId: { type: "string" } },
         },
-        response: { 200: { type: "object", properties: { snapshot: { type: ["object", "null"], additionalProperties: true } } } },
+        response: { 200: { type: "object", properties: { snapshot: { type: ["object", "null"] } } } },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -106,7 +106,7 @@ export async function operatorCapacityMetricsRoutes(server: FastifyInstance) {
           required: ["operatorAddress"],
           properties: { operatorAddress: { type: "string" } },
         },
-        response: { 200: { type: "object", properties: { summary: { type: "object", additionalProperties: true } } } },
+        response: { 200: { type: "object", properties: { summary: { type: "object" } } } },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
@@ -133,7 +133,7 @@ export async function operatorCapacityMetricsRoutes(server: FastifyInstance) {
             thresholdPct: { type: "number" },
           },
         },
-        response: { 201: { type: "object", properties: { alert: { type: "object", additionalProperties: true } } } },
+        response: { 201: { type: "object", properties: { alert: { type: "object" } } } },
       },
     },
     async (request: FastifyRequest, reply: FastifyReply) => {
