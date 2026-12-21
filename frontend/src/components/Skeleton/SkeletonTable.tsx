@@ -20,11 +20,15 @@ export default function SkeletonTable({
       aria-busy="true"
       role="status"
     >
-      <div className="mb-3 space-y-2">
+      <div className="mb-3 space-y-2" aria-hidden="true">
         <div className="skeleton h-4 w-3/5 rounded" />
         <div className="skeleton h-3 w-2/5 rounded" />
       </div>
-      <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+      <div
+        className="grid gap-2"
+        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+        aria-hidden="true"
+      >
         {Array.from({ length: rows }).map((_, rowIndex) => (
           <div
             key={rowIndex}

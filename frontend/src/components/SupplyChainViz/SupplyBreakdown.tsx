@@ -30,6 +30,7 @@ function statusBadge(status: BridgeEdge["status"]) {
 
 function NodeBreakdown({ node, onClose }: { node: ChainNode; onClose: () => void }) {
   const { text, color } = healthLabel(node.healthScore);
+  const totalLocked = node.assets.reduce((sum, a) => sum + a.lockedAmount, 0);
 
   return (
     <div className="p-4 space-y-3">
@@ -69,22 +70,28 @@ function NodeBreakdown({ node, onClose }: { node: ChainNode; onClose: () => void
       <div>
         <p className="text-slate-400 text-xs font-medium mb-1">Asset Breakdown</p>
         <div className="space-y-1">
-          {node.assets.map((a) => (
-            <div key={a.symbol} className="flex items-center justify-between text-xs bg-slate-800 rounded px-2 py-1.5">
-              <span
-                className="font-mono font-semibold"
-                style={{ color: node.color }}
-              >
-                {a.symbol}
-              </span>
-              <div className="flex gap-4 text-slate-400">
-                <span>Locked: {formatUsd(a.lockedAmount)}</span>
-                {a.mintedAmount > 0 && (
-                  <span>Minted: {formatUsd(a.mintedAmount)}</span>
-                )}
+          {node.assets.map((a) => {
+            const sharePct = totalLocked > 0 ? (a.lockedAmount / totalLocked) * 100 : 0;
+            return (
+              <div key={a.symbol} className="flex items-center justify-between text-xs bg-slate-800 rounded px-2 py-1.5">
+                <span
+                  className="font-mono font-semibold"
+                  style={{ color: node.color }}
+                >
+                  {a.symbol}
+                </span>
+                <div className="flex gap-4 text-slate-400">
+                  <span>
+                    Locked: {formatUsd(a.lockedAmount)}{" "}
+                    <span data-testid="asset-share-pct">({sharePct.toFixed(1)}%)</span>
+                  </span>
+                  {a.mintedAmount > 0 && (
+                    <span>Minted: {formatUsd(a.mintedAmount)}</span>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>
