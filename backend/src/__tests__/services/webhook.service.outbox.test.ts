@@ -109,7 +109,7 @@ describe("OutboxWebhookService", () => {
           payload: redactedPayload,
           url: endpoint.url,
           secret: endpoint.secret,
-          customHeaders: endpoint.custom_headers,
+          customHeaders: { "x-source": "bridge-watch" },
         }),
       }),
     );
