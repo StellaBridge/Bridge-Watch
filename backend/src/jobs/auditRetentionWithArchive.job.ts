@@ -7,12 +7,16 @@
  * Compliance: SOC2, GDPR Article 17 (right to erasure with archival requirements)
  */
 
-import { createWriteStream } from 'fs';
+import { createHash } from 'crypto';
+import { createReadStream, createWriteStream } from 'fs';
 import { createGzip } from 'zlib';
+import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { unlink } from 'fs/promises';
+import { stat, unlink } from 'fs/promises';
+import { getDatabase } from '../database/connection.js';
+import { logger } from '../utils/logger.js';
 
 interface AuditRecord {
   id: string;
@@ -44,18 +48,23 @@ interface ArchiveManifest {
  * @param retentionDays - Records older than this are eligible for archival
  * @returns Array of audit records to archive
  */
-async function queryRecordsForArchival(retentionDays: number): Promise<AuditRecord[]> {
-  // TODO: Implement actual database query
-  // Example:
-  // const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
-  // return db.query(`
-  //   SELECT * FROM audit_logs 
-  //   WHERE created_at < $1
-  //   ORDER BY created_at ASC
-  // `, [cutoffDate]);
-  
-  console.log(`[STUB] Query records older than ${retentionDays} days`);
-  return [];
+async function queryRecordsForArchival(
+  retentionDays: number,
+  batchSize = 10000
+): Promise<AuditRecord[]> {
+  const db = getDatabase();
+  const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+  const rows = await db<AuditRecord>('audit_logs')
+    .select('*')
+    .where('created_at', '<', cutoffDate)
+    .orderBy('created_at', 'asc')
+    .limit(batchSize);
+
+  logger.info(
+    { retentionDays, cutoffDate: cutoffDate.toISOString(), count: rows.length },
+    'Queried audit records eligible for archival'
+  );
+  return rows;
 }
 
 /**
@@ -66,25 +75,30 @@ async function queryRecordsForArchival(retentionDays: number): Promise<AuditReco
 async function exportToCompressedNDJSON(
   records: AuditRecord[]
 ): Promise<{ filePath: string; checksum: string; sizeBytes: number }> {
-  // TODO: Implement actual NDJSON compression
-  // Example:
-  // const filePath = join(tmpdir(), `audit-archive-${Date.now()}.ndjson.gz`);
-  // const writeStream = createWriteStream(filePath);
-  // const gzip = createGzip({ level: 9 });
-  // 
-  // for (const record of records) {
-  //   gzip.write(JSON.stringify(record) + '\n');
-  // }
-  // gzip.end();
-  // await pipeline(gzip, writeStream);
-  
-  console.log(`[STUB] Export ${records.length} records to NDJSON.gz`);
-  
-  return {
-    filePath: '/tmp/stub-archive.ndjson.gz',
-    checksum: 'stub-sha256-checksum',
-    sizeBytes: records.length * 512, // Rough estimate
-  };
+  const filePath = join(tmpdir(), `audit-archive-${Date.now()}.ndjson.gz`);
+  const gzip = createGzip({ level: 9 });
+  const writeStream = createWriteStream(filePath);
+  const source = Readable.from(records.map((record) => `${JSON.stringify(record)}\n`));
+
+  await pipeline(source, gzip, writeStream);
+
+  const hash = createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const readStream = createReadStream(filePath);
+    readStream.on('data', (chunk) => hash.update(chunk));
+    readStream.on('end', resolve);
+    readStream.on('error', reject);
+  });
+
+  const { size: sizeBytes } = await stat(filePath);
+  const checksum = hash.digest('hex');
+
+  logger.info(
+    { filePath, recordCount: records.length, sizeBytes, checksum },
+    'Exported audit records to compressed NDJSON'
+  );
+
+  return { filePath, checksum, sizeBytes };
 }
 
 /**
@@ -97,23 +111,38 @@ async function uploadToColdStorage(
   filePath: string,
   manifest: Omit<ArchiveManifest, 'archive_uri' | 'archived_at'>
 ): Promise<string> {
-  // TODO: Implement actual cloud upload
-  // Example S3 Glacier:
-  // const s3 = new S3Client({ region: 'us-east-1' });
-  // const key = `audit-archives/${manifest.archive_id}.ndjson.gz`;
-  // await s3.send(new PutObjectCommand({
-  //   Bucket: process.env.AUDIT_ARCHIVE_BUCKET,
-  //   Key: key,
-  //   Body: createReadStream(filePath),
-  //   StorageClass: 'GLACIER',
-  //   ObjectLockMode: 'COMPLIANCE',
-  //   ObjectLockRetainUntilDate: new Date(Date.now() + 7 * 365 * 24 * 60 * 60 * 1000), // 7 years
-  //   ServerSideEncryption: 'AES256',
-  // }));
-  
-  console.log(`[STUB] Upload ${filePath} to cold storage`);
-  
-  return `s3://audit-archive-bucket/${manifest.archive_id}.ndjson.gz`;
+  const bucket = process.env.AUDIT_ARCHIVE_BUCKET;
+  if (!bucket) {
+    throw new Error('AUDIT_ARCHIVE_BUCKET environment variable is required for cold storage upload');
+  }
+
+  const key = `audit-archives/${manifest.archive_id}.ndjson.gz`;
+  const retentionYears = parseInt(process.env.AUDIT_OBJECT_LOCK_YEARS || '7', 10);
+  const retainUntil = new Date(Date.now() + retentionYears * 365 * 24 * 60 * 60 * 1000);
+
+  const { S3Client, PutObjectCommand } = await import('@aws-sdk/client-s3');
+  const s3 = new S3Client({ region: process.env.AWS_REGION || 'us-east-1' });
+
+  await s3.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: createReadStream(filePath),
+      StorageClass: 'GLACIER',
+      ObjectLockMode: 'COMPLIANCE',
+      ObjectLockRetainUntilDate: retainUntil,
+      ServerSideEncryption: 'AES256',
+      Metadata: {
+        'archive-id': manifest.archive_id,
+        'checksum-sha256': manifest.checksum_sha256,
+        'record-count': String(manifest.record_count),
+      },
+    })
+  );
+
+  const archiveUri = `s3://${bucket}/${key}`;
+  logger.info({ archiveId: manifest.archive_id, archiveUri }, 'Uploaded audit archive to cold storage');
+  return archiveUri;
 }
 
 /**
@@ -121,27 +150,23 @@ async function uploadToColdStorage(
  * @param manifest - Archive manifest with URI and timestamp
  */
 async function storeArchiveManifest(manifest: ArchiveManifest): Promise<void> {
-  // TODO: Implement actual database insert
-  // Example:
-  // await db.query(`
-  //   INSERT INTO hot_cold_migration_manifest (
-  //     archive_id, storage_provider, archive_uri, record_count,
-  //     earliest_timestamp, latest_timestamp, compressed_size_bytes,
-  //     checksum_sha256, archived_at
-  //   ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-  // `, [
-  //   manifest.archive_id,
-  //   manifest.storage_provider,
-  //   manifest.archive_uri,
-  //   manifest.record_count,
-  //   manifest.earliest_timestamp,
-  //   manifest.latest_timestamp,
-  //   manifest.compressed_size_bytes,
-  //   manifest.checksum_sha256,
-  //   manifest.archived_at,
-  // ]);
-  
-  console.log(`[STUB] Store archive manifest:`, manifest);
+  const db = getDatabase();
+  await db('hot_cold_migration_manifest').insert({
+    archive_id: manifest.archive_id,
+    storage_provider: manifest.storage_provider,
+    archive_uri: manifest.archive_uri,
+    record_count: manifest.record_count,
+    earliest_timestamp: manifest.earliest_timestamp,
+    latest_timestamp: manifest.latest_timestamp,
+    compressed_size_bytes: manifest.compressed_size_bytes,
+    checksum_sha256: manifest.checksum_sha256,
+    archived_at: manifest.archived_at,
+  });
+
+  logger.info(
+    { archiveId: manifest.archive_id, archiveUri: manifest.archive_uri },
+    'Stored archive manifest'
+  );
 }
 
 /**
@@ -150,16 +175,13 @@ async function storeArchiveManifest(manifest: ArchiveManifest): Promise<void> {
  * @returns Number of records deleted
  */
 async function purgeArchivedRecords(recordIds: string[]): Promise<number> {
-  // TODO: Implement actual database deletion
-  // Example:
-  // const result = await db.query(`
-  //   DELETE FROM audit_logs
-  //   WHERE id = ANY($1)
-  // `, [recordIds]);
-  // return result.rowCount;
-  
-  console.log(`[STUB] Delete ${recordIds.length} archived records from hot storage`);
-  return recordIds.length;
+  if (recordIds.length === 0) return 0;
+
+  const db = getDatabase();
+  const deletedCount = await db('audit_logs').whereIn('id', recordIds).del();
+
+  logger.info({ deletedCount }, 'Purged archived audit records from hot storage');
+  return deletedCount;
 }
 
 /**
@@ -169,22 +191,24 @@ async function purgeArchivedRecords(recordIds: string[]): Promise<number> {
 export async function runAuditRetentionJob(): Promise<void> {
   const RETENTION_DAYS = parseInt(process.env.AUDIT_RETENTION_DAYS || '90', 10);
   const BATCH_SIZE = 10000;
+  let tempFilePath: string | undefined;
   
-  console.log(`Starting audit retention job (retention: ${RETENTION_DAYS} days)`);
+  logger.info({ retentionDays: RETENTION_DAYS, batchSize: BATCH_SIZE }, 'Starting audit retention job');
   
   try {
     // Step 1: Query records eligible for archival
-    const records = await queryRecordsForArchival(RETENTION_DAYS);
+    const records = await queryRecordsForArchival(RETENTION_DAYS, BATCH_SIZE);
     
     if (records.length === 0) {
-      console.log('No records eligible for archival');
+      logger.info('No records eligible for archival');
       return;
     }
     
-    console.log(`Found ${records.length} records for archival`);
+    logger.info({ count: records.length }, 'Found records for archival');
     
     // Step 2: Export to compressed NDJSON
     const { filePath, checksum, sizeBytes } = await exportToCompressedNDJSON(records);
+    tempFilePath = filePath;
     
     // Step 3: Create archive manifest
     const archiveId = `audit-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
@@ -212,16 +236,17 @@ export async function runAuditRetentionJob(): Promise<void> {
     const recordIds = records.map((r) => r.id);
     const deletedCount = await purgeArchivedRecords(recordIds);
     
-    console.log(
-      `Audit retention job completed: archived ${records.length}, deleted ${deletedCount}`
+    logger.info(
+      { archivedCount: records.length, deletedCount, archiveId },
+      'Audit retention job completed'
     );
-    
-    // Step 7: Clean up temporary file
-    await unlink(filePath);
-    
   } catch (error) {
-    console.error('Audit retention job failed:', error);
+    logger.error({ err: error }, 'Audit retention job failed');
     throw error;
+  } finally {
+    if (tempFilePath) {
+      await unlink(tempFilePath).catch(() => {});
+    }
   }
 }
 

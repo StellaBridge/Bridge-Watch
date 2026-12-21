@@ -1,3 +1,4 @@
+import * as StellarSdk from "@stellar/stellar-sdk";
 import { v4 as uuidv4 } from "uuid";
 import { Queue, Worker, Job } from "bullmq";
 import { config } from "../config/index.js";
@@ -128,8 +129,9 @@ export const circuitBreakerWorker = isTestEnv
       // In production, this would use a dedicated system keypair
       logger.info({ scope, identifier, level, reason }, "Triggering circuit breaker pause");
 
-      // TODO: Implement actual pause trigger with proper authentication
-      // For now, log the trigger for manual intervention
+      const guardianSecret = process.env.CIRCUIT_BREAKER_GUARDIAN_SECRET;
+      if (!guardianSecret) throw new Error("Missing CIRCUIT_BREAKER_GUARDIAN_SECRET");
+      await circuitBreaker.triggerPause(StellarSdk.Keypair.fromSecret(guardianSecret), scope, identifier, reason);
 
       // Store the trigger in database for audit
       const triggerId = uuidv4();
