@@ -147,7 +147,7 @@ export default function Help() {
                     key={article.id}
                     href={article.videoUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="block text-stellar-blue hover:underline"
                   >
                     {article.title}
