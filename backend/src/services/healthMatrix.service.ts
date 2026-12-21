@@ -8,6 +8,11 @@
  * - Structured JSON response
  */
 
+import { getDatabase } from '../database/connection.js';
+import { factory } from '../utils/redis.js';
+import { config } from '../config/index.js';
+import { logger } from '../utils/logger.js';
+
 interface DependencyHealth {
   name: string;
   status: 'healthy' | 'degraded' | 'unhealthy';
@@ -34,13 +39,16 @@ async function checkPostgresHealth(): Promise<DependencyHealth> {
   const start = Date.now();
   
   try {
-    // TODO: Implement actual database ping
-    // Example:
-    // await db.query('SELECT 1');
-    
-    console.log('[STUB] PostgreSQL health check');
+    const db = getDatabase();
+    await db.raw('SELECT 1');
+
+    const pool = (db as any).client?.pool;
+    const poolSize = typeof pool?.max === 'number' ? pool.max : undefined;
+    const activeConnections = typeof pool?.numUsed === 'function' ? pool.numUsed() : undefined;
+    const idleConnections = typeof pool?.numFree === 'function' ? pool.numFree() : undefined;
     
     const latency = Date.now() - start;
+    logger.debug({ latency_ms: latency }, 'PostgreSQL health check passed');
     
     return {
       name: 'postgresql',
@@ -48,11 +56,13 @@ async function checkPostgresHealth(): Promise<DependencyHealth> {
       latency_ms: latency,
       last_checked: new Date(),
       metadata: {
-        pool_size: 10,
-        active_connections: 5,
+        pool_size: poolSize ?? 10,
+        active_connections: activeConnections ?? 0,
+        idle_connections: idleConnections ?? 0,
       },
     };
   } catch (error) {
+    logger.error({ err: error }, 'PostgreSQL health check failed');
     return {
       name: 'postgresql',
       status: 'unhealthy',
@@ -70,13 +80,26 @@ async function checkRedisHealth(): Promise<DependencyHealth> {
   const start = Date.now();
   
   try {
-    // TODO: Implement actual Redis ping
-    // Example:
-    // await redisClient.ping();
-    
-    console.log('[STUB] Redis health check');
+    const redisClient = factory.getClient();
+    const timeoutMs = 3000;
+    await Promise.race([
+      redisClient.ping(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Redis PING timed out after ${timeoutMs}ms`)), timeoutMs)
+      ),
+    ]);
+
+    const [memoryInfo, clientsInfo] = await Promise.all([
+      redisClient.info('memory').catch(() => ''),
+      redisClient.info('clients').catch(() => ''),
+    ]);
+    const memoryMatch = memoryInfo.match(/used_memory:(\d+)/);
+    const clientsMatch = clientsInfo.match(/connected_clients:(\d+)/);
+    const usedMemoryMb = memoryMatch ? Math.round((parseInt(memoryMatch[1], 10) / (1024 * 1024)) * 100) / 100 : undefined;
+    const connectedClients = clientsMatch ? parseInt(clientsMatch[1], 10) : undefined;
     
     const latency = Date.now() - start;
+    logger.debug({ latency_ms: latency }, 'Redis health check passed');
     
     return {
       name: 'redis',
@@ -84,11 +107,12 @@ async function checkRedisHealth(): Promise<DependencyHealth> {
       latency_ms: latency,
       last_checked: new Date(),
       metadata: {
-        connected_clients: 3,
-        used_memory_mb: 128,
+        connected_clients: connectedClients ?? 0,
+        used_memory_mb: usedMemoryMb ?? 0,
       },
     };
   } catch (error) {
+    logger.error({ err: error }, 'Redis health check failed');
     return {
       name: 'redis',
       status: 'unhealthy',
@@ -104,16 +128,19 @@ async function checkRedisHealth(): Promise<DependencyHealth> {
  */
 async function checkHorizonRpcHealth(): Promise<DependencyHealth> {
   const start = Date.now();
+  const endpoint = config.STELLAR_HORIZON_URL || process.env.HORIZON_URL || 'https://horizon.stellar.org';
   
   try {
-    // TODO: Implement actual Horizon RPC health check
-    // Example:
-    // const response = await fetch(`${HORIZON_URL}/ledgers?limit=1`);
-    // if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    
-    console.log('[STUB] Horizon RPC health check');
+    const response = await fetch(`${endpoint.replace(/\/$/, '')}/ledgers?limit=1`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
     
     const latency = Date.now() - start;
+    logger.debug({ endpoint, latency_ms: latency }, 'Horizon RPC health check passed');
     
     return {
       name: 'horizon_rpc',
@@ -121,11 +148,12 @@ async function checkHorizonRpcHealth(): Promise<DependencyHealth> {
       latency_ms: latency,
       last_checked: new Date(),
       metadata: {
-        endpoint: process.env.HORIZON_URL || 'https://horizon.stellar.org',
+        endpoint,
         network: process.env.STELLAR_NETWORK || 'public',
       },
     };
   } catch (error) {
+    logger.error({ err: error, endpoint }, 'Horizon RPC health check failed');
     return {
       name: 'horizon_rpc',
       status: 'unhealthy',
@@ -147,16 +175,29 @@ async function checkExternalApisHealth(): Promise<DependencyHealth[]> {
   
   const checks = externalApis.map(async (api) => {
     const start = Date.now();
+
+    if (!api.url) {
+      logger.debug({ api: api.name }, 'External API URL not configured');
+      return {
+        name: api.name,
+        status: 'degraded' as const,
+        latency_ms: 0,
+        last_checked: new Date(),
+        error_message: 'Endpoint URL not configured',
+      };
+    }
     
     try {
-      // TODO: Implement actual API health check
-      // Example:
-      // const response = await fetch(`${api.url}/health`);
-      // if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      
-      console.log(`[STUB] ${api.name} health check`);
+      const response = await fetch(`${api.url.replace(/\/$/, '')}/health`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
       
       const latency = Date.now() - start;
+      logger.debug({ api: api.name, latency_ms: latency }, 'External API health check passed');
       
       return {
         name: api.name,
@@ -166,6 +207,7 @@ async function checkExternalApisHealth(): Promise<DependencyHealth[]> {
         metadata: { url: api.url },
       };
     } catch (error) {
+      logger.error({ err: error, api: api.name }, 'External API health check failed');
       return {
         name: api.name,
         status: 'unhealthy' as const,
