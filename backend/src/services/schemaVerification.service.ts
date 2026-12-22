@@ -228,7 +228,7 @@ export class SchemaVerificationService {
         }
 
         const actualNullable = actualCol.is_nullable === "YES";
-        if (actualNullable === expectedCol.nullable) {
+        if (actualNullable !== expectedCol.nullable) {
           drifts.push({
             table,
             type: "nullable_mismatch",
