@@ -82,6 +82,14 @@ export interface DuplicateDetectionResult {
   similarity: number;
 }
 
+export type ValidationDataType =
+  | "asset"
+  | "bridge"
+  | "priceRecord"
+  | "healthScore"
+  | "liquiditySnapshot"
+  | "alertRule";
+
 // ---------------------------------------------------------------------------
 // Validation Schemas
 // ---------------------------------------------------------------------------
@@ -670,7 +678,7 @@ export class ValidationService {
    */
   async validate(
     data: any,
-    dataType: keyof typeof this.schemas,
+    dataType: ValidationDataType,
     _context: ValidationContext
   ): Promise<ValidationResult> {
     const startTime = Date.now();
@@ -849,7 +857,7 @@ export class ValidationService {
    */
   async validateBatch(
     items: any[],
-    dataType: keyof typeof this.schemas,
+    dataType: ValidationDataType,
     _context: ValidationContext & { batchSize?: number }
   ): Promise<BatchValidationResult> {
     const startTime = Date.now();
