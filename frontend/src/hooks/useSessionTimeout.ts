@@ -18,7 +18,6 @@ export function useSessionTimeout(
   const logout = useCallback(() => {
     setShowModal(false);
     // Implement actual logout logic
-    console.log("User logged out due to inactivity");
     // window.location.href = "/logout";
   }, []);
 

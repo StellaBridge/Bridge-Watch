@@ -359,7 +359,7 @@ export class WebSocketService {
 
   private _log(...args: unknown[]): void {
     if (this.cfg.debug) {
-      console.log("[WebSocket]", ...args);
+      console.debug("[WebSocket]", ...args);
     }
   }
 }

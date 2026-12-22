@@ -41,14 +41,14 @@ describe("useSessionTimeout", () => {
     expect(logSpy).not.toHaveBeenCalled();
   });
 
-  it("logs out once the grace period expires", () => {
+  it("hides the warning once the grace period expires", () => {
     const { result } = renderHook(() => useSessionTimeout(SESSION_MS, WARNING_MS));
 
     act(() => {
       vi.advanceTimersByTime(SESSION_MS);
     });
 
-    expect(logSpy).toHaveBeenCalledWith("User logged out due to inactivity");
+    expect(logSpy).not.toHaveBeenCalled();
     expect(result.current.showModal).toBe(false);
   });
 
