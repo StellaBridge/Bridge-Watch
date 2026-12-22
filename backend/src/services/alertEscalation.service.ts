@@ -6,7 +6,11 @@
 
 import { getDatabase } from "../database/connection.js";
 import { logger } from "../utils/logger.js";
+import { config } from "../config/index.js";
 import { randomBytes } from "crypto";
+import { retryPolicyService } from "./retryPolicy.service.js";
+import type { NotificationChannel } from "../workers/notificationQueue.worker.js";
+import type { RouteableAlert } from "./alertRouting.service.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -184,6 +188,42 @@ export function buildEscalationChain(
   }
 
   return steps;
+}
+
+export interface EscalationNotificationContext {
+  conditionHistoryId: string;
+  alertRuleId: string;
+  eventId: string;
+  assetCode: string;
+  alertType: string;
+  fromSeverity: AlertSeverity;
+  severity: AlertSeverity;
+  reason: string;
+  channels: string[];
+  escalationTier: number;
+  incidentLink: string;
+  elapsedDurationMinutes: number;
+  elapsedSlaDuration: string;
+  escalatedAt: Date;
+}
+
+export function buildEscalationIncidentLink(conditionHistoryId: string): string {
+  const baseUrl = (
+    process.env.FRONTEND_URL ||
+    process.env.APP_URL ||
+    "https://app.bridgewatch.io"
+  ).replace(/\/+$/, "");
+  return `${baseUrl}/incidents/${conditionHistoryId}`;
+}
+
+export function formatElapsedSlaDuration(minutes: number): string {
+  const safeMinutes = Math.max(0, Math.floor(minutes));
+  if (safeMinutes < 60) {
+    return `${safeMinutes}m`;
+  }
+  const hours = Math.floor(safeMinutes / 60);
+  const remainingMinutes = safeMinutes % 60;
+  return remainingMinutes > 0 ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
 }
 
 // ─── Alert Escalation Service ─────────────────────────────────────────────────
@@ -529,14 +569,42 @@ export class AlertEscalationService {
         "Alert escalated"
       );
 
-      // Send notifications
-      await this.sendEscalationNotifications(
-        history.asset_code,
-        history.alert_type,
-        toSeverity,
-        reason,
-        notificationChannels
+      const firstOccurrenceAt = history.first_occurrence_at
+        ? new Date(history.first_occurrence_at)
+        : escalationEvent.escalatedAt;
+      const computedElapsedMinutes = Math.max(
+        0,
+        Math.floor(
+          (escalationEvent.escalatedAt.getTime() - firstOccurrenceAt.getTime()) /
+            60000
+        )
       );
+      const elapsedDurationMinutes =
+        typeof history.total_duration_minutes === "number" &&
+        history.total_duration_minutes > 0
+          ? history.total_duration_minutes
+          : computedElapsedMinutes;
+      const elapsedSlaDuration = formatElapsedSlaDuration(elapsedDurationMinutes);
+      const escalationTier = currentHistory.length;
+      const incidentLink = buildEscalationIncidentLink(conditionHistoryId);
+
+      // Send notifications
+      await this.sendEscalationNotifications({
+        conditionHistoryId,
+        alertRuleId: history.alert_rule_id,
+        eventId,
+        assetCode: history.asset_code,
+        alertType: history.alert_type,
+        fromSeverity,
+        severity: toSeverity,
+        reason,
+        channels: notificationChannels,
+        escalationTier,
+        incidentLink,
+        elapsedDurationMinutes,
+        elapsedSlaDuration,
+        escalatedAt: escalationEvent.escalatedAt,
+      });
     } catch (error) {
       logger.error({ error, conditionHistoryId }, "Failed to escalate alert");
       throw error;
@@ -832,38 +900,427 @@ export class AlertEscalationService {
   }
 
   /**
-   * Send escalation notifications
+   * Send escalation notifications across configured channels with retry queue fallback
    */
   private async sendEscalationNotifications(
-    assetCode: string,
-    alertType: string,
-    severity: AlertSeverity,
-    reason: string,
-    channels: string[]
+    context: EscalationNotificationContext
   ): Promise<void> {
+    const uniqueChannels = [
+      ...new Set(
+        (context.channels || [])
+          .map((channel) => channel.trim().toLowerCase())
+          .filter(Boolean)
+      ),
+    ];
+
+    if (uniqueChannels.length === 0) {
+      return;
+    }
+
+    logger.info(
+      {
+        conditionHistoryId: context.conditionHistoryId,
+        assetCode: context.assetCode,
+        alertType: context.alertType,
+        severity: context.severity,
+        escalationTier: context.escalationTier,
+        incidentLink: context.incidentLink,
+        elapsedSlaDuration: context.elapsedSlaDuration,
+        channels: uniqueChannels,
+        reason: context.reason,
+      },
+      "Sending escalation notification"
+    );
+
+    let ownerAddress = "system";
+    let ruleWebhookUrl: string | null = null;
     try {
-      // This would integrate with notification services (email, Telegram, Discord, webhooks)
-      logger.info(
-        {
-          assetCode,
-          alertType,
-          severity,
-          channels,
-          reason,
-        },
-        "Sending escalation notification"
+      const db = getDatabase();
+      const alertRule = await db("alert_rules")
+        .where({ id: context.alertRuleId })
+        .first();
+      if (alertRule) {
+        ownerAddress = alertRule.owner_address || "system";
+        ruleWebhookUrl = alertRule.webhook_url || null;
+      }
+    } catch (lookupError) {
+      logger.debug(
+        { error: lookupError, alertRuleId: context.alertRuleId },
+        "Could not load alert rule metadata for escalation notification"
+      );
+    }
+
+    for (const channel of uniqueChannels) {
+      try {
+        await this.dispatchToChannel(channel, context, ownerAddress, ruleWebhookUrl);
+      } catch (error) {
+        const retryable = retryPolicyService.isRetryable(error);
+        const failureClass = retryPolicyService.classifyFailure(error);
+
+        logger.error(
+          {
+            error: error instanceof Error ? error.message : String(error),
+            channel,
+            conditionHistoryId: context.conditionHistoryId,
+            escalationTier: context.escalationTier,
+            failureClass,
+            retryable,
+          },
+          "Failed to dispatch escalation notification"
+        );
+
+        if (retryable) {
+          await this.enqueueRetryFallback(channel, context, ownerAddress, ruleWebhookUrl);
+        }
+      }
+    }
+  }
+
+  /**
+   * Dispatch an escalation notification to a single channel
+   */
+  private async dispatchToChannel(
+    channel: string,
+    context: EscalationNotificationContext,
+    ownerAddress: string,
+    ruleWebhookUrl: string | null
+  ): Promise<void> {
+    if (channel === "slack") {
+      const { slackNotificationService } = await import(
+        "./slack.notification.service.js"
+      );
+      if (!slackNotificationService.isConfigured()) {
+        logger.warn(
+          { conditionHistoryId: context.conditionHistoryId },
+          "SLACK_WEBHOOK_URL not configured, skipping Slack escalation notification"
+        );
+        return;
+      }
+
+      const slackAlert = this.buildSlackAlertPayload(context, ownerAddress);
+      await slackNotificationService.sendAlert(slackAlert);
+      return;
+    }
+
+    if (channel === "telegram") {
+      const { getTelegramBotService } = await import(
+        "./telegram.bot.service.js"
+      );
+      const telegramAlert = this.buildTelegramAlertPayload(context);
+      await getTelegramBotService().deliverAlert(telegramAlert);
+      return;
+    }
+
+    if (channel === "pagerduty") {
+      const routingKey =
+        process.env.PAGERDUTY_ROUTING_KEY || config.PAGERDUTY_ROUTING_KEY;
+      if (!routingKey) {
+        logger.warn(
+          { conditionHistoryId: context.conditionHistoryId },
+          "PAGERDUTY_ROUTING_KEY not configured, skipping PagerDuty escalation notification"
+        );
+        return;
+      }
+
+      const eventsUrl =
+        process.env.PAGERDUTY_EVENTS_URL ||
+        config.PAGERDUTY_EVENTS_URL ||
+        "https://events.pagerduty.com/v2/enqueue";
+      const pagerdutyEvent = this.buildPagerDutyPayload(context, routingKey);
+
+      const response = await fetch(eventsUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(pagerdutyEvent),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text().catch(() => "Unknown error");
+        throw new Error(
+          `PagerDuty Events API responded with ${response.status}: ${errorText}`
+        );
+      }
+      return;
+    }
+
+    if (channel === "webhook") {
+      const { webhookService } = await import("./webhook.service.js");
+      const webhookPayload = this.buildWebhookPayload(context);
+      const endpoints = (await webhookService.listEndpoints(ownerAddress)).filter(
+        (endpoint) =>
+          endpoint.isActive &&
+          (endpoint.filterEventTypes.length === 0 ||
+            endpoint.filterEventTypes.includes("alert.triggered"))
       );
 
-      // TODO: Integrate with notification services
-      // for (const channel of channels) {
-      //   if (channel === 'email') await emailService.send(...);
-      //   if (channel === 'telegram') await telegramService.send(...);
-      //   if (channel === 'discord') await discordService.send(...);
-      //   if (channel === 'webhook') await webhookService.send(...);
-      // }
-    } catch (error) {
-      logger.error({ error }, "Failed to send escalation notifications");
+      if (endpoints.length > 0) {
+        let queuedCount = 0;
+        let lastError: unknown = null;
+        for (const endpoint of endpoints) {
+          try {
+            await webhookService.queueDelivery({
+              webhookEndpointId: endpoint.id,
+              eventType: "alert.triggered",
+              payload: webhookPayload,
+            });
+            queuedCount += 1;
+          } catch (err) {
+            lastError = err;
+            logger.warn(
+              { endpointId: endpoint.id, error: err },
+              "Failed to queue escalation webhook delivery"
+            );
+          }
+        }
+        if (queuedCount === 0 && lastError) {
+          throw lastError;
+        }
+        return;
+      }
+
+      if (ruleWebhookUrl) {
+        const response = await fetch(ruleWebhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(webhookPayload),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!response.ok) {
+          throw new Error(`Direct webhook responded with ${response.status}`);
+        }
+        return;
+      }
+
+      logger.warn(
+        { conditionHistoryId: context.conditionHistoryId, ownerAddress },
+        "No active webhook endpoints configured, skipping webhook escalation notification"
+      );
+      return;
     }
+
+    if (channel === "email") {
+      if (!ownerAddress.includes("@")) {
+        logger.warn(
+          { conditionHistoryId: context.conditionHistoryId },
+          "Email channel requested but alert rule owner is not an email address"
+        );
+        return;
+      }
+
+      const { emailNotificationService } = await import("./email.service.js");
+      await emailNotificationService.sendAlertEmail(
+        { email: ownerAddress },
+        {
+          alertType: context.alertType,
+          severity: context.severity,
+          assetCode: context.assetCode,
+          message: `[Tier ${context.escalationTier}] ${context.reason} | Elapsed SLA: ${context.elapsedSlaDuration} | Incident: ${context.incidentLink}`,
+          triggeredAt: context.escalatedAt.toISOString(),
+          metadata: {
+            conditionHistoryId: context.conditionHistoryId,
+            escalationTier: context.escalationTier,
+            incidentLink: context.incidentLink,
+            elapsedSlaDuration: context.elapsedSlaDuration,
+            elapsedDurationMinutes: context.elapsedDurationMinutes,
+          },
+        }
+      );
+      return;
+    }
+
+    logger.warn(
+      { channel, conditionHistoryId: context.conditionHistoryId },
+      "Unsupported escalation notification channel, skipping"
+    );
+  }
+
+  /**
+   * Enqueue failed transient notification to the retry queue worker
+   */
+  private async enqueueRetryFallback(
+    channel: string,
+    context: EscalationNotificationContext,
+    ownerAddress: string,
+    ruleWebhookUrl: string | null
+  ): Promise<void> {
+    const queueChannelMap: Record<string, NotificationChannel> = {
+      slack: "slack",
+      telegram: "telegram",
+      pagerduty: "pagerduty",
+      webhook: "webhook",
+      email: "email",
+    };
+
+    const mappedChannel = queueChannelMap[channel];
+    if (!mappedChannel) {
+      return;
+    }
+
+    let payload: Record<string, any> = {};
+    if (mappedChannel === "slack") {
+      payload = { alert: this.buildSlackAlertPayload(context, ownerAddress) };
+    } else if (mappedChannel === "telegram") {
+      payload = { alert: this.buildTelegramAlertPayload(context) };
+    } else if (mappedChannel === "pagerduty") {
+      const routingKey =
+        process.env.PAGERDUTY_ROUTING_KEY || config.PAGERDUTY_ROUTING_KEY || "";
+      const eventsUrl =
+        process.env.PAGERDUTY_EVENTS_URL ||
+        config.PAGERDUTY_EVENTS_URL ||
+        "https://events.pagerduty.com/v2/enqueue";
+      payload = {
+        eventsUrl,
+        pagerdutyEvent: this.buildPagerDutyPayload(context, routingKey),
+      };
+    } else if (mappedChannel === "webhook") {
+      payload = {
+        webhookUrl: ruleWebhookUrl,
+        body: this.buildWebhookPayload(context),
+      };
+    } else if (mappedChannel === "email") {
+      payload = {
+        recipient: { email: ownerAddress },
+        alertPayload: {
+          alertType: context.alertType,
+          severity: context.severity,
+          assetCode: context.assetCode,
+          message: `[Tier ${context.escalationTier}] ${context.reason} | Elapsed SLA: ${context.elapsedSlaDuration} | Incident: ${context.incidentLink}`,
+          triggeredAt: context.escalatedAt.toISOString(),
+          metadata: {
+            conditionHistoryId: context.conditionHistoryId,
+            escalationTier: context.escalationTier,
+            incidentLink: context.incidentLink,
+            elapsedSlaDuration: context.elapsedSlaDuration,
+          },
+        },
+      };
+    }
+
+    try {
+      const { enqueueNotification } = await import(
+        "../workers/notificationQueue.worker.js"
+      );
+      await enqueueNotification({
+        notificationId: `escalation:${context.eventId}:${channel}`,
+        channel: mappedChannel,
+        priority: context.severity,
+        payload,
+        metadata: {
+          conditionHistoryId: context.conditionHistoryId,
+          eventId: context.eventId,
+          escalationTier: context.escalationTier,
+          incidentLink: context.incidentLink,
+          elapsedSlaDuration: context.elapsedSlaDuration,
+          elapsedDurationMinutes: context.elapsedDurationMinutes,
+          reason: context.reason,
+        },
+      });
+    } catch (queueError) {
+      logger.error(
+        {
+          error:
+            queueError instanceof Error ? queueError.message : String(queueError),
+          channel,
+          conditionHistoryId: context.conditionHistoryId,
+        },
+        "Failed to enqueue escalation notification to retry queue"
+      );
+    }
+  }
+
+  private buildSlackAlertPayload(
+    context: EscalationNotificationContext,
+    ownerAddress: string
+  ): RouteableAlert {
+    return {
+      eventTime: context.escalatedAt,
+      alertRuleId: context.alertRuleId,
+      ownerAddress,
+      ruleName: `Tier ${context.escalationTier} Escalation (${context.fromSeverity} → ${context.severity})`,
+      assetCode: context.assetCode,
+      sourceType: context.alertType,
+      severity: context.severity,
+      triggeredValue: context.elapsedDurationMinutes,
+      threshold: context.escalationTier,
+      metric: `SLA Elapsed: ${context.elapsedSlaDuration} | Incident: ${context.incidentLink} | ${context.reason}`,
+    };
+  }
+
+  private buildTelegramAlertPayload(context: EscalationNotificationContext) {
+    return {
+      id: context.eventId,
+      ruleId: context.alertRuleId,
+      assetCode: context.assetCode,
+      alertType: context.alertType,
+      priority: context.severity,
+      triggeredValue: context.elapsedSlaDuration,
+      threshold: `Tier ${context.escalationTier}`,
+      metric: `${context.alertType} escalated (${context.fromSeverity} -> ${context.severity}) | Tier ${context.escalationTier} | SLA: ${context.elapsedSlaDuration} | ${context.incidentLink}`,
+      time: context.escalatedAt,
+    };
+  }
+
+  private buildPagerDutyPayload(
+    context: EscalationNotificationContext,
+    routingKey: string
+  ) {
+    const severityMap: Record<AlertSeverity, string> = {
+      critical: "critical",
+      high: "error",
+      medium: "warning",
+      low: "info",
+    };
+
+    return {
+      routing_key: routingKey,
+      event_action: "trigger",
+      dedup_key: `bridge-watch-escalation-${context.conditionHistoryId}-tier-${context.escalationTier}`,
+      payload: {
+        summary: `[Tier ${context.escalationTier}] ${context.severity.toUpperCase()} ${context.assetCode} ${context.alertType}: ${context.reason} (SLA: ${context.elapsedSlaDuration})`,
+        source: "bridge-watch",
+        severity: severityMap[context.severity],
+        timestamp: context.escalatedAt.toISOString(),
+        custom_details: {
+          conditionHistoryId: context.conditionHistoryId,
+          alertRuleId: context.alertRuleId,
+          assetCode: context.assetCode,
+          alertType: context.alertType,
+          fromSeverity: context.fromSeverity,
+          toSeverity: context.severity,
+          escalationTier: context.escalationTier,
+          incidentLink: context.incidentLink,
+          elapsedSlaDuration: context.elapsedSlaDuration,
+          elapsedDurationMinutes: context.elapsedDurationMinutes,
+          reason: context.reason,
+        },
+      },
+      links: [
+        {
+          href: context.incidentLink,
+          text: "View Incident in Bridge Watch",
+        },
+      ],
+    };
+  }
+
+  private buildWebhookPayload(context: EscalationNotificationContext) {
+    return {
+      eventType: "alert.escalated",
+      eventId: context.eventId,
+      conditionHistoryId: context.conditionHistoryId,
+      alertRuleId: context.alertRuleId,
+      assetCode: context.assetCode,
+      alertType: context.alertType,
+      fromSeverity: context.fromSeverity,
+      severity: context.severity,
+      escalationTier: context.escalationTier,
+      incidentLink: context.incidentLink,
+      elapsedSlaDuration: context.elapsedSlaDuration,
+      elapsedDurationMinutes: context.elapsedDurationMinutes,
+      reason: context.reason,
+      timestamp: context.escalatedAt.toISOString(),
+    };
   }
 
   /**
