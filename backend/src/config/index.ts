@@ -260,6 +260,10 @@ const envSchema = z.object({
   // Slack Notifications
   SLACK_WEBHOOK_URL: z.string().url().optional(),
 
+  // PagerDuty Notifications
+  PAGERDUTY_ROUTING_KEY: z.string().optional(),
+  PAGERDUTY_EVENTS_URL: z.string().url().optional(),
+
   // Data Validation Configuration
   VALIDATION_STRICT_MODE: z.coerce.boolean().default(false),
   VALIDATION_ADMIN_BYPASS: z.coerce.boolean().default(true),
