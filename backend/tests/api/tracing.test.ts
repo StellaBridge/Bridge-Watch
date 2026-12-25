@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { buildServer } from "../../src/index.js";
 import type { FastifyInstance } from "fastify";
 import { TraceManager, maskSensitiveData } from "../../src/api/middleware/tracing.js";
+import { logger } from "../../src/utils/logger.js";
 
 describe("Request Tracing and Logging", () => {
   let server: FastifyInstance;
@@ -242,9 +243,9 @@ describe("Request Tracing and Logging", () => {
 
   describe("Request Logging", () => {
     it("should log request start and completion", async () => {
-      const consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      const loggerSpy = vi.spyOn(logger, "info").mockImplementation(() => {});
 
-      await server.inject({
+      const response = await server.inject({
         method: "GET",
         url: "/api/v1/assets",
         headers: {
@@ -253,11 +254,10 @@ describe("Request Tracing and Logging", () => {
         },
       });
 
-      // In a real test, we would check the log output
-      // For now, just ensure the request completes successfully
-      expect(consoleSpy).toHaveBeenCalled();
-      
-      consoleSpy.mockRestore();
+      expect(response.statusCode).toBe(200);
+      expect(loggerSpy).toHaveBeenCalled();
+
+      loggerSpy.mockRestore();
     });
 
     it("should include timing information", async () => {

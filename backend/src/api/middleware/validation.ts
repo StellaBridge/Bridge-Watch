@@ -1,7 +1,13 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { z } from "zod";
 import { formatZodError, sanitizeObject } from "../../utils/validation.js";
-import { validationService, type ValidationContext } from "../../services/validation.service.js";
+import {
+  validationService,
+  type BatchValidationResult,
+  type ValidationContext,
+  type ValidationDataType,
+  type ValidationResult,
+} from "../../services/validation.service.js";
 import { createChildLogger } from "../../utils/logger.js";
 import { config } from "../../config/index.js";
 
@@ -78,7 +84,7 @@ export function validateRequest(schemas: ValidationSchema) {
 // ... (rest of the file remains but I will keep only what's needed or refactor)
 
 // Data type mapping for routes
-const routeDataTypes: Record<string, string> = {
+const routeDataTypes: Record<string, ValidationDataType> = {
   '/api/v1/assets': 'asset',
   '/api/v1/bridges': 'bridge',
   '/api/v1/alert-rules': 'alertRule',
@@ -87,7 +93,7 @@ const routeDataTypes: Record<string, string> = {
 /**
  * Get data type from route path
  */
-function getDataTypeFromPath(path: string): string | undefined {
+function getDataTypeFromPath(path: string): ValidationDataType | undefined {
   for (const [routePrefix, dataType] of Object.entries(routeDataTypes)) {
     if (path.startsWith(routePrefix)) {
       return dataType;
@@ -114,7 +120,7 @@ export async function registerValidation(server: FastifyInstance): Promise<void>
       return;
     }
 
-    if ((request as any).skipValidation) {
+    if (request.skipValidation) {
       return;
     }
 
@@ -134,11 +140,11 @@ export async function registerValidation(server: FastifyInstance): Promise<void>
 
       const result = await validationService.validate(
         request.body,
-        dataType as any,
+        dataType,
         context
       );
 
-      (request as any).validationResult = result;
+      request.validationResult = result;
 
       if (!result.isValid && !result.metadata.bypassUsed) {
         return reply.status(400).send({
@@ -169,28 +175,32 @@ export function skipValidation() {
   return function (target: any, propertyKey: string, descriptor: PropertyDescriptor) {
     const originalMethod = descriptor.value;
     descriptor.value = async function (request: FastifyRequest, reply: FastifyReply, ...args: any[]) {
-      (request as any).skipValidation = true;
+      request.skipValidation = true;
       return originalMethod.apply(this, [request, reply, ...args]);
     };
     return descriptor;
   };
 }
 
-export function getValidationResult(request: FastifyRequest) {
-  return (request as any).validationResult;
+export function getValidationResult(request: FastifyRequest): ValidationResult | undefined {
+  return request.validationResult;
 }
 
 /**
  * Get normalized body from request
  */
 export function getNormalizedBody(request: FastifyRequest) {
-  return (request as any).normalizedBody || request.body;
+  return request.normalizedBody ?? request.body;
 }
 
 /**
  * Helper to create validation middleware for specific data types
  */
 export function createValidationMiddleware(dataType: string, options: ValidationOptions = {}) {
+  if (!isValidationDataType(dataType)) {
+    throw new Error(`Unsupported validation data type: ${dataType}`);
+  }
+
   return async (request: FastifyRequest, reply: FastifyReply) => {
     if (options.skipMethods?.includes(request.method)) {
       return;
@@ -209,11 +219,11 @@ export function createValidationMiddleware(dataType: string, options: Validation
 
     const result = await validationService.validate(
       request.body,
-      dataType as any,
+      dataType,
       context
     );
 
-    (request as any).validationResult = result;
+    request.validationResult = result;
 
     if (!result.isValid && !result.metadata.bypassUsed && !options.allowInvalid) {
       return reply.status(400).send({
@@ -230,9 +240,22 @@ export function createValidationMiddleware(dataType: string, options: Validation
     }
 
     if (result.normalizedData && options.useNormalizedData !== false) {
-      (request as any).normalizedBody = result.normalizedData;
+      request.normalizedBody = result.normalizedData;
     }
   };
+}
+
+const validationDataTypes = new Set<string>([
+  "asset",
+  "bridge",
+  "priceRecord",
+  "healthScore",
+  "liquiditySnapshot",
+  "alertRule",
+]);
+
+function isValidationDataType(value: string): value is ValidationDataType {
+  return validationDataTypes.has(value);
 }
 
 interface ValidationOptions {
@@ -245,10 +268,14 @@ interface ValidationOptions {
  * Batch validation helper for bulk operations
  */
 export async function validateBatch(
-  items: any[],
+  items: unknown[],
   dataType: string,
   request: FastifyRequest
-): Promise<any> {
+): Promise<BatchValidationResult> {
+  if (!isValidationDataType(dataType)) {
+    throw new Error(`Unsupported validation data type: ${dataType}`);
+  }
+
   const context: ValidationContext = {
     dataType,
     operation: 'batch',
@@ -258,7 +285,7 @@ export async function validateBatch(
 
   const result = await validationService.validateBatch(
     items,
-    dataType as any,
+    dataType,
     context
   );
 

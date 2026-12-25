@@ -39,7 +39,7 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
 
   server.get(
     "/",
-    { preHandler: requireAdmin } as any,
+    { preHandler: requireAdmin },
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const allowlist = await allowlistChangeReviewService.getCurrentAllowlist();
@@ -63,7 +63,7 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
 
   server.post<{ Body: SubmitChangeRequestBody }>(
     "/change-requests",
-    { preHandler: requireAdmin } as any,
+    { preHandler: requireAdmin },
     async (
       request: FastifyRequest<{ Body: SubmitChangeRequestBody }>,
       reply: FastifyReply
@@ -83,7 +83,7 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
           });
         }
 
-        const requestedBy = (request as any).apiKeyAuth?.id || "unknown";
+        const requestedBy = request.apiKeyAuth?.id || "unknown";
 
         const changeRequest = await allowlistChangeReviewService.submitChangeRequest(
           { contractAddress, action, reason },
@@ -108,7 +108,7 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: ListChangeRequestsQuery }>(
     "/change-requests",
-    { preHandler: requireAdmin } as any,
+    { preHandler: requireAdmin },
     async (
       request: FastifyRequest<{ Querystring: ListChangeRequestsQuery }>,
       reply: FastifyReply
@@ -142,7 +142,7 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
 
   server.post<{ Params: ChangeRequestIdParams; Body: ReviewRequestBody }>(
     "/change-requests/:id/review",
-    { preHandler: requireAdmin } as any,
+    { preHandler: requireAdmin },
     async (
       request: FastifyRequest<{
         Params: ChangeRequestIdParams;
@@ -164,7 +164,7 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
           });
         }
 
-        const reviewedBy = (request as any).apiKeyAuth?.id || "unknown";
+        const reviewedBy = request.apiKeyAuth?.id || "unknown";
 
         const changeRequest = await allowlistChangeReviewService.reviewRequest(
           id,
@@ -195,14 +195,14 @@ export async function allowlistChangeReviewRoutes(server: FastifyInstance) {
 
   server.post<{ Params: ChangeRequestIdParams }>(
     "/change-requests/:id/apply",
-    { preHandler: requireAdmin } as any,
+    { preHandler: requireAdmin },
     async (
       request: FastifyRequest<{ Params: ChangeRequestIdParams }>,
       reply: FastifyReply
     ) => {
       try {
         const { id } = request.params;
-        const appliedBy = (request as any).apiKeyAuth?.id || "unknown";
+        const appliedBy = request.apiKeyAuth?.id || "unknown";
 
         await allowlistChangeReviewService.applyApprovedChange(id, appliedBy);
 

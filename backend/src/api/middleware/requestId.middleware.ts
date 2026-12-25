@@ -14,6 +14,7 @@ type Response = any;
 type NextFunction = (err?: any) => void;
 import { AsyncLocalStorage } from 'async_hooks';
 import { v4 as uuidv4 } from 'uuid';
+import { logger } from '../../utils/logger.js';
 
 // Global AsyncLocalStorage instance for request context
 export const requestContext = new AsyncLocalStorage<RequestContext>();
@@ -127,28 +128,34 @@ export function requestLoggingMiddleware(
   const startTime = Date.now();
   
   // Log request start
-  console.log({
-    requestId,
-    method: req.method,
-    path: req.path,
-    query: req.query,
-    userAgent: req.get('user-agent'),
-    ip: req.ip,
-    event: 'request_start',
-  });
+  logger.info(
+    {
+      requestId,
+      method: req.method,
+      path: req.path,
+      query: req.query,
+      userAgent: req.get('user-agent'),
+      ip: req.ip,
+      event: 'request_start',
+    },
+    'Request started'
+  );
   
   // Log response
   res.on('finish', () => {
     const duration = Date.now() - startTime;
     
-    console.log({
-      requestId,
-      method: req.method,
-      path: req.path,
-      statusCode: res.statusCode,
-      duration,
-      event: 'request_end',
-    });
+    logger.info(
+      {
+        requestId,
+        method: req.method,
+        path: req.path,
+        statusCode: res.statusCode,
+        duration,
+        event: 'request_end',
+      },
+      'Request completed'
+    );
   });
   
   next();

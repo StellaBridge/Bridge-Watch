@@ -98,11 +98,14 @@ interface VersionComparisonParams {
 // =============================================================================
 
 function getActor(request: FastifyRequest): { id: string; type: "user" | "api_key" | "system" } {
-  const apiKeyAuth = (request as any).apiKeyAuth;
-  if (apiKeyAuth?.keyId) {
-    return { id: apiKeyAuth.keyId, type: "api_key" };
+  const apiKeyAuth = request.apiKeyAuth;
+  if (!apiKeyAuth) {
+    return { id: "system", type: "system" };
   }
-  return { id: apiKeyAuth?.ownerAddress ?? "system", type: "user" };
+  return {
+    id: apiKeyAuth.id,
+    type: apiKeyAuth.source === "api-key" ? "api_key" : "user",
+  };
 }
 
 function parseDate(value: string | undefined): Date | undefined {
@@ -123,7 +126,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: RuleQuerystring }>(
     "/",
-    { preHandler: requireAuth, rateLimit: { max: 60, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Querystring: RuleQuerystring }>, reply: FastifyReply) => {
       try {
         const result = await automationRulesService.listRules({
@@ -147,7 +150,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Params: RuleParams }>(
     "/:id",
-    { preHandler: requireAuth, rateLimit: { max: 60, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Params: RuleParams }>, reply: FastifyReply) => {
       try {
         const rule = await automationRulesService.getRule(request.params.id);
@@ -168,7 +171,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.post<{ Body: CreateRuleBody }>(
     "/",
-    { preHandler: requireAuth, rateLimit: { max: 30, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Body: CreateRuleBody }>, reply: FastifyReply) => {
       try {
         const rule = await automationRulesService.createRule(request.body, getActor(request));
@@ -186,7 +189,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.patch<{ Params: RuleParams; Body: UpdateRuleBody }>(
     "/:id",
-    { preHandler: requireAuth, rateLimit: { max: 30, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Params: RuleParams; Body: UpdateRuleBody }>, reply: FastifyReply) => {
       try {
         const { changeReason, ...updates } = request.body;
@@ -213,7 +216,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.delete<{ Params: RuleParams; Body?: { changeReason?: string } }>(
     "/:id",
-    { preHandler: requireAuth, rateLimit: { max: 30, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Params: RuleParams; Body?: { changeReason?: string } }>, reply: FastifyReply) => {
       try {
         const deleted = await automationRulesService.deleteRule(
@@ -238,7 +241,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.post<{ Params: RuleParams; Body?: { changeReason?: string } }>(
     "/:id/activate",
-    { preHandler: requireAuth, rateLimit: { max: 30, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Params: RuleParams; Body?: { changeReason?: string } }>, reply: FastifyReply) => {
       try {
         const rule = await automationRulesService.activateRule(
@@ -259,7 +262,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.post<{ Params: RuleParams; Body?: { changeReason?: string } }>(
     "/:id/deactivate",
-    { preHandler: requireAuth, rateLimit: { max: 30, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuth, config: { rateLimit: { max: 30, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Params: RuleParams; Body?: { changeReason?: string } }>, reply: FastifyReply) => {
       try {
         const rule = await automationRulesService.deactivateRule(
@@ -284,7 +287,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: HistoryQuerystring }>(
     "/history",
-    { preHandler: requireAuditRead, rateLimit: { max: 60, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuditRead, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Querystring: HistoryQuerystring }>, reply: FastifyReply) => {
       try {
         const result = await automationRulesService.getRuleHistory({
@@ -310,7 +313,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: SearchQuerystring }>(
     "/history/search",
-    { preHandler: requireAuditRead, rateLimit: { max: 60, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuditRead, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Querystring: SearchQuerystring }>, reply: FastifyReply) => {
       try {
         const result = await automationRulesService.searchRuleHistory({
@@ -337,7 +340,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Params: VersionComparisonParams }>(
     "/:id/versions/:from/compare/:to",
-    { preHandler: requireAuditRead, rateLimit: { max: 60, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuditRead, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Params: VersionComparisonParams }>, reply: FastifyReply) => {
       try {
         const comparison = await automationRulesService.compareVersions(
@@ -362,7 +365,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: ExecutionHistoryQuerystring }>(
     "/executions",
-    { preHandler: requireAuditRead, rateLimit: { max: 60, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuditRead, config: { rateLimit: { max: 60, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Querystring: ExecutionHistoryQuerystring }>, reply: FastifyReply) => {
       try {
         const result = await automationRulesService.getExecutionHistory({
@@ -390,7 +393,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: HistoryQuerystring }>(
     "/history/export",
-    { preHandler: requireAuditRead, rateLimit: { max: 10, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuditRead, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Querystring: HistoryQuerystring }>, reply: FastifyReply) => {
       try {
         const csv = await automationRulesService.exportRuleHistoryCsv({
@@ -418,7 +421,7 @@ export async function automationRulesRoutes(server: FastifyInstance) {
 
   server.get<{ Querystring: ExecutionHistoryQuerystring }>(
     "/executions/export",
-    { preHandler: requireAuditRead, rateLimit: { max: 10, timeWindow: "1 minute" } } as any,
+    { preHandler: requireAuditRead, config: { rateLimit: { max: 10, timeWindow: "1 minute" } } },
     async (request: FastifyRequest<{ Querystring: ExecutionHistoryQuerystring }>, reply: FastifyReply) => {
       try {
         const csv = await automationRulesService.exportExecutionHistoryCsv({

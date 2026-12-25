@@ -18,6 +18,29 @@
         "no-case-declarations": "off",
         "@typescript-eslint/ban-ts-comment": "off",
         "@typescript-eslint/no-var-requires": "off",
-        "@typescript-eslint/no-duplicate-enum-values": "off"
-    }
+        "@typescript-eslint/no-duplicate-enum-values": "off",
+        "no-console": [
+            "error",
+            {
+                "allow": [
+                    "warn",
+                    "error",
+                    "info",
+                    "debug"
+                ]
+            }
+        ]
+    },
+    "overrides": [
+        {
+            "files": [
+                "**/*.test.ts",
+                "**/*.spec.ts",
+                "**/__tests__/**"
+            ],
+            "rules": {
+                "no-console": "off"
+            }
+        }
+    ]
 }

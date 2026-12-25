@@ -28,11 +28,9 @@ export const Default: Story = {
         <DateRangePicker
           onApply={(selection) => {
             setApplied(selection);
-            console.log("Applied:", selection);
           }}
           onClear={() => {
             setApplied(undefined);
-            console.log("Cleared");
           }}
         />
         {applied && (
@@ -67,8 +65,8 @@ export const WithPresetActive: Story = {
       <div className="space-y-4">
         <DateRangePicker
           value={value}
-          onApply={(selection) => console.log("Applied:", selection)}
-          onClear={() => console.log("Cleared")}
+          onApply={() => undefined}
+          onClear={() => undefined}
         />
         <p className="text-xs text-stellar-text-secondary">
           The 24H preset button is highlighted as active.
@@ -93,8 +91,8 @@ export const WithCustomRange: Story = {
       <div className="space-y-4">
         <DateRangePicker
           value={value}
-          onApply={(selection) => console.log("Applied:", selection)}
-          onClear={() => console.log("Cleared")}
+          onApply={() => undefined}
+          onClear={() => undefined}
         />
         <p className="text-xs text-stellar-text-secondary">
           Custom date range is displayed in the inputs.
@@ -168,11 +166,9 @@ export const MobileLayout: Story = {
           <DateRangePicker
             onApply={(selection) => {
               setApplied(selection);
-              console.log("Applied:", selection);
             }}
             onClear={() => {
               setApplied(undefined);
-              console.log("Cleared");
             }}
           />
         </div>
@@ -225,11 +221,9 @@ export const WithRecentRanges: Story = {
         <DateRangePicker
           onApply={(selection) => {
             setApplied(selection);
-            console.log("Applied:", selection);
           }}
           onClear={() => {
             setApplied(undefined);
-            console.log("Cleared");
           }}
         />
         <p className="text-xs text-stellar-text-secondary">
@@ -294,11 +288,9 @@ export const Interactive: Story = {
           value={applied}
           onApply={(selection) => {
             setApplied(selection);
-            console.log("Applied:", selection);
           }}
           onClear={() => {
             setApplied(undefined);
-            console.log("Cleared");
           }}
         />
 

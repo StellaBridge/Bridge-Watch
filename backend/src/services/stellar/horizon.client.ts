@@ -598,18 +598,18 @@ export class HorizonClient {
       .payments()
       .cursor(cursor)
       .stream({
-        onmessage: ((payment: StellarSdk.Horizon.ServerApi.PaymentOperationRecord) => {
+        onmessage: (payment: StellarSdk.Horizon.ServerApi.PaymentOperationRecord) => {
           onPayment(payment);
-        }) as any,
-        onerror: ((err: Error) => {
+        },
+        onerror: (err: Error) => {
           const wrapped = new HorizonError(
-            `Payment stream error: ${(err as Error).message}`,
+            `Payment stream error: ${err.message}`,
             "STREAM_ERROR",
             err,
           );
           logger.error({ err }, "Horizon payment stream error");
           onError?.(wrapped);
-        }) as any,
+        },
       });
 
     const closer = () => {
@@ -639,18 +639,18 @@ export class HorizonClient {
       .forAccount(accountId)
       .cursor(cursor)
       .stream({
-        onmessage: ((tx: StellarSdk.Horizon.ServerApi.TransactionRecord) => {
+        onmessage: (tx: StellarSdk.Horizon.ServerApi.TransactionRecord) => {
           onTransaction(tx);
-        }) as any,
-        onerror: ((err: Error) => {
+        },
+        onerror: (err: Error) => {
           const wrapped = new HorizonError(
-            `Transaction stream error for ${accountId}: ${(err as Error).message}`,
+            `Transaction stream error for ${accountId}: ${err.message}`,
             "STREAM_ERROR",
             err,
           );
           logger.error({ accountId, err }, "Horizon transaction stream error");
           onError?.(wrapped);
-        }) as any,
+        },
       });
 
     const closer = () => {
@@ -678,18 +678,18 @@ export class HorizonClient {
       .ledgers()
       .cursor(cursor)
       .stream({
-        onmessage: ((ledger: StellarSdk.Horizon.ServerApi.LedgerRecord) => {
+        onmessage: (ledger: StellarSdk.Horizon.ServerApi.LedgerRecord) => {
           onLedger(ledger);
-        }) as any,
-        onerror: ((err: Error) => {
+        },
+        onerror: (err: Error) => {
           const wrapped = new HorizonError(
-            `Ledger stream error: ${(err as Error).message}`,
+            `Ledger stream error: ${err.message}`,
             "STREAM_ERROR",
             err,
           );
           logger.error({ err }, "Horizon ledger stream error");
           onError?.(wrapped);
-        }) as any,
+        },
       });
 
     const closer = () => {
@@ -745,6 +745,27 @@ export class HorizonClient {
   }
 }
 
+// ─── Response type guards ─────────────────────────────────────────────────────
+
+/**
+ * Minimal runtime guard for Horizon record fields that are not present in all
+ * SDK typings (for example numeric ledger metadata returned by the API).
+ */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function readNumericField(value: unknown, field: string): number | undefined {
+  if (!isRecord(value)) return undefined;
+  const raw = value[field];
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
 // ─── Mappers ──────────────────────────────────────────────────────────────────
 
 function mapAsset(raw: StellarSdk.Horizon.ServerApi.AssetRecord): AssetInfo {
@@ -792,7 +813,7 @@ function mapLiquidityPool(
       asset: r.asset,
       amount: r.amount,
     })),
-    lastModifiedLedger: (raw as any).last_modified_ledger || 0,
+    lastModifiedLedger: readNumericField(raw, "last_modified_ledger") ?? 0,
   };
 }
 
@@ -802,7 +823,7 @@ function mapTransaction(
   return {
     id: raw.id as string,
     hash: raw.hash as unknown as string,
-    ledger: Number((raw as any).ledger),
+    ledger: readNumericField(raw, "ledger") ?? 0,
     createdAt: raw.created_at as string,
     sourceAccount: raw.source_account as string,
     fee: (raw.fee_charged as unknown as string),

@@ -59,12 +59,13 @@ export function logError(
   }
 
   if (isDev) {
-    console.group(`[ErrorBoundary] ${severity.toUpperCase()} — ${context ?? "Unknown"}`);
-    console.error(error);
+    console.error(
+      `[ErrorBoundary] ${severity.toUpperCase()} — ${context ?? "Unknown"}`,
+      error
+    );
     if (componentStack) {
-      console.log("Component stack:", componentStack);
+      console.debug("Component stack:", componentStack);
     }
-    console.groupEnd();
   }
 
   reportErrorToBackend(entry);

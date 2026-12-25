@@ -16,10 +16,35 @@
             {
                 "allowConstantExport": true
             }
+        ],
+        "no-console": [
+            "error",
+            {
+                "allow": [
+                    "warn",
+                    "error",
+                    "info",
+                    "debug"
+                ]
+            }
         ]
     },
     "env": {
         "browser": true,
         "es2020": true
-    }
+    },
+    "overrides": [
+        {
+            "files": [
+                "**/*.test.ts",
+                "**/*.test.tsx",
+                "**/*.spec.ts",
+                "**/*.spec.tsx",
+                "**/__tests__/**"
+            ],
+            "rules": {
+                "no-console": "off"
+            }
+        }
+    ]
 }

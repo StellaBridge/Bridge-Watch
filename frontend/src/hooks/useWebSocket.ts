@@ -11,7 +11,7 @@ import type { ConnectionState } from "../types";
  *
  * @example
  * const { connectionState } = useWebSocket("health-updates", (data) => {
- *   console.log(data);
+ *   handleMessage(data);
  * });
  */
 export function useWebSocket(

@@ -1,142 +1,147 @@
 import { Registry, Counter, Gauge, Histogram, collectDefaultMetrics } from "prom-client";
 import { logger } from "../utils/logger.js";
 
+/** Labels used when recording HTTP request metrics. */
+export interface HttpRequestLabels {
+  method: string;
+  route: string;
+  status_code: number;
+}
+
+/** Labels used for HTTP payload size histograms. */
+export interface HttpSizeLabels {
+  method: string;
+  route: string;
+}
+
+/** Labels used for database query metrics. */
+export interface DbQueryLabels {
+  operation: string;
+  table: string;
+}
+
+/** Labels used when recording database query errors. */
+export interface DbQueryErrorLabels extends DbQueryLabels {
+  error_type: string;
+}
+
+/** Error descriptor accepted by {@link MetricsService.recordDbQuery}. */
+export interface DbQueryError {
+  type: string;
+}
+
+/** Labels used for queue job metrics. */
+export interface QueueJobLabels {
+  queue_name: string;
+  job_type: string;
+}
+
+/** Queue counts exposed by BullMQ for a single queue. */
+export interface BullQueueCounts {
+  waiting?: number;
+  failed?: number;
+  active?: number;
+  [count: string]: number | undefined;
+}
+
+/** A single sample in the JSON representation returned by prom-client. */
+export interface MetricJsonSample {
+  metricName?: string;
+  labels: Record<string, string | number>;
+  value: number;
+}
+
+/** A metric family in the JSON representation returned by prom-client. */
+export interface MetricJsonEntry {
+  name: string;
+  help: string;
+  type: string;
+  values: MetricJsonSample[];
+  aggregator?: string;
+}
+
 /**
  * Metrics Collection Service
  * Provides Prometheus-compatible metrics for monitoring and alerting
  */
 class MetricsService {
-  private registry: Registry;
+  private readonly registry: Registry;
   private initialized = false;
 
   // HTTP Metrics
-  public httpRequestsTotal: Counter;
-  public httpRequestDuration: Histogram;
-  public httpRequestSize: Histogram;
-  public httpResponseSize: Histogram;
-  public httpActiveConnections: Gauge;
+  public httpRequestsTotal!: Counter;
+  public httpRequestDuration!: Histogram;
+  public httpRequestSize!: Histogram;
+  public httpResponseSize!: Histogram;
+  public httpActiveConnections!: Gauge;
 
   // Database Metrics
-  public dbQueryDuration: Histogram;
-  public dbConnectionsActive: Gauge;
-  public dbConnectionsIdle: Gauge;
-  public dbQueriesTotal: Counter;
-  public dbQueryErrors: Counter;
-  public dbPendingMigrationsCount: Gauge;
+  public dbQueryDuration!: Histogram;
+  public dbConnectionsActive!: Gauge;
+  public dbConnectionsIdle!: Gauge;
+  public dbQueriesTotal!: Counter;
+  public dbQueryErrors!: Counter;
+  public dbPendingMigrationsCount!: Gauge;
 
   // Queue Metrics
-  public queueJobsActive: Gauge;
-  public queueJobsWaiting: Gauge;
-  public queueJobsCompleted: Counter;
-  public queueJobsFailed: Counter;
-  public queueJobDuration: Histogram;
+  public queueJobsActive!: Gauge;
+  public queueJobsWaiting!: Gauge;
+  public queueJobsCompleted!: Counter;
+  public queueJobsFailed!: Counter;
+  public queueJobDuration!: Histogram;
 
-  public bullQueueWaitingTotal: Gauge;
-  public bullQueueFailedTotal: Gauge;
-  public bullQueueActiveTotal: Gauge;
+  public bullQueueWaitingTotal!: Gauge;
+  public bullQueueFailedTotal!: Gauge;
+  public bullQueueActiveTotal!: Gauge;
 
   // Business Metrics
-  public bridgeVerificationsTotal: Counter;
-  public bridgeVerificationSuccess: Counter;
-  public bridgeVerificationFailure: Counter;
-  public bridgeHealthScore: Gauge;
-  public assetPriceGauge: Gauge;
-  public liquidityTVL: Gauge;
-  public alertsTriggered: Counter;
-  public circuitBreakerTrips: Counter;
-  public workerRestartsTotal: Counter;
+  public bridgeVerificationsTotal!: Counter;
+  public bridgeVerificationSuccess!: Counter;
+  public bridgeVerificationFailure!: Counter;
+  public bridgeHealthScore!: Gauge;
+  public assetPriceGauge!: Gauge;
+  public liquidityTVL!: Gauge;
+  public alertsTriggered!: Counter;
+  public circuitBreakerTrips!: Counter;
+  public workerRestartsTotal!: Counter;
   // #1243 — EVM reserve attestation telemetry
-  public bridgeReserveRatio: Gauge;
-  public bridgeReserveMismatchDetected: Gauge;
+  public bridgeReserveRatio!: Gauge;
+  public bridgeReserveMismatchDetected!: Gauge;
   // #1245 — Bridge health telemetry
-  public horizonCursorLastSyncTimestamp: Gauge;
+  public horizonCursorLastSyncTimestamp!: Gauge;
 
   // Cache Metrics
-  public cacheHits: Counter;
-  public cacheMisses: Counter;
-  public cacheSize: Gauge;
-  public cacheEvictions: Counter;
-  public cachePrimingTotal: Counter;
-  public cachePrimingSuccess: Counter;
-  public cachePrimingFailure: Counter;
-  public cachePrimingDuration: Histogram;
+  public cacheHits!: Counter;
+  public cacheMisses!: Counter;
+  public cacheSize!: Gauge;
+  public cacheEvictions!: Counter;
+  public cachePrimingTotal!: Counter;
+  public cachePrimingSuccess!: Counter;
+  public cachePrimingFailure!: Counter;
+  public cachePrimingDuration!: Histogram;
 
   // API Key Metrics
-  public apiKeyRequests: Counter;
-  public apiKeyRateLimitHits: Counter;
+  public apiKeyRequests!: Counter;
+  public apiKeyRateLimitHits!: Counter;
 
   // WebSocket Metrics
-  public websocketConnections: Gauge;
-  public websocketMessagesTotal: Counter;
+  public websocketConnections!: Gauge;
+  public websocketMessagesTotal!: Counter;
 
   // #1058 — Request Sampling Metrics
-  public samplingRuleEvaluationsTotal: Counter;
+  public samplingRuleEvaluationsTotal!: Counter;
 
   // #1059 — Error Catalog Metrics
-  public errorCatalogLookupsTotal: Counter;
+  public errorCatalogLookupsTotal!: Counter;
 
   // #1060 — Change Approval Metrics
-  public changeRequestsTotal: Counter;
+  public changeRequestsTotal!: Counter;
 
   // #1061 — Config Rollback Metrics
-  public configRollbacksTotal: Counter;
+  public configRollbacksTotal!: Counter;
 
   constructor() {
     this.registry = new Registry();
-    
-    // Initialize all metrics as undefined initially
-    this.httpRequestsTotal = undefined as any;
-    this.httpRequestDuration = undefined as any;
-    this.httpRequestSize = undefined as any;
-    this.httpResponseSize = undefined as any;
-    this.httpActiveConnections = undefined as any;
-    this.dbQueryDuration = undefined as any;
-    this.dbConnectionsActive = undefined as any;
-    this.dbConnectionsIdle = undefined as any;
-    this.dbQueriesTotal = undefined as any;
-    this.dbQueryErrors = undefined as any;
-    this.queueJobsActive = undefined as any;
-    this.queueJobsWaiting = undefined as any;
-    this.queueJobsCompleted = undefined as any;
-    this.queueJobsFailed = undefined as any;
-    this.queueJobDuration = undefined as any;
-    this.bullQueueWaitingTotal = undefined as any;
-    this.bullQueueFailedTotal = undefined as any;
-    this.bullQueueActiveTotal = undefined as any;
-    this.bridgeVerificationsTotal = undefined as any;
-    this.bridgeVerificationSuccess = undefined as any;
-    this.bridgeVerificationFailure = undefined as any;
-    this.bridgeHealthScore = undefined as any;
-    this.assetPriceGauge = undefined as any;
-    this.liquidityTVL = undefined as any;
-    this.alertsTriggered = undefined as any;
-    this.circuitBreakerTrips = undefined as any;
-    this.workerRestartsTotal = undefined as any;
-    this.bridgeReserveRatio = undefined as any;
-    this.bridgeReserveMismatchDetected = undefined as any;
-    this.horizonCursorLastSyncTimestamp = undefined as any;
-    this.cacheHits = undefined as any;
-    this.cacheMisses = undefined as any;
-    this.cacheSize = undefined as any;
-    this.cacheEvictions = undefined as any;
-    this.cachePrimingTotal = undefined as any;
-    this.cachePrimingSuccess = undefined as any;
-    this.cachePrimingFailure = undefined as any;
-    this.cachePrimingDuration = undefined as any;
-    this.apiKeyRequests = undefined as any;
-    this.apiKeyRateLimitHits = undefined as any;
-    this.websocketConnections = undefined as any;
-    this.websocketMessagesTotal = undefined as any;
-
-    // #1058 — Request Sampling
-    this.samplingRuleEvaluationsTotal = undefined as any;
-    // #1059 — Error Catalog
-    this.errorCatalogLookupsTotal = undefined as any;
-    // #1060 — Change Approval
-    this.changeRequestsTotal = undefined as any;
-    // #1061 — Config Rollback
-    this.configRollbacksTotal = undefined as any;
-
     this.initializeMetrics();
   }
 
@@ -507,8 +512,23 @@ class MetricsService {
   /**
    * Get metrics as JSON
    */
-  async getMetricsJSON(): Promise<any> {
-    return this.registry.getMetricsAsJSON();
+  async getMetricsJSON(): Promise<MetricJsonEntry[]> {
+    const rawMetrics = await this.registry.getMetricsAsJSON();
+    return rawMetrics.map((metric) => ({
+      name: metric.name,
+      help: metric.help,
+      type: String(metric.type),
+      ...(metric.aggregator !== undefined ? { aggregator: metric.aggregator } : {}),
+      values: metric.values.map((value) => ({
+        ...(value.metricName !== undefined ? { metricName: value.metricName } : {}),
+        labels: Object.fromEntries(
+          Object.entries(value.labels ?? {}).filter(
+            (entry): entry is [string, string | number] => entry[1] !== undefined
+          )
+        ),
+        value: value.value,
+      })),
+    }));
   }
 
   /**
@@ -555,7 +575,7 @@ class MetricsService {
     operation: string,
     table: string,
     duration: number,
-    error?: { type: string }
+    error?: DbQueryError
   ) {
     this.dbQueriesTotal.inc({ operation, table });
     this.dbQueryDuration.observe({ operation, table }, duration);
@@ -591,7 +611,7 @@ class MetricsService {
   /**
    * Update bullmq queue metrics
    */
-  updateBullQueueMetrics(queueCounts: Record<string, any>) {
+  updateBullQueueMetrics(queueCounts: Record<string, BullQueueCounts>) {
     for (const [queueName, counts] of Object.entries(queueCounts)) {
       if (counts.waiting !== undefined) this.bullQueueWaitingTotal.set({ queue_name: queueName }, counts.waiting);
       if (counts.failed !== undefined) this.bullQueueFailedTotal.set({ queue_name: queueName }, counts.failed);

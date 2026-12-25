@@ -17,6 +17,7 @@
  */
 
 import { Migrator } from "./migrator.js";
+import { logger } from "../utils/logger.js";
 
 const COMMANDS = [
   "up",
@@ -34,7 +35,7 @@ const COMMANDS = [
 type Command = (typeof COMMANDS)[number];
 
 function printHelp(): void {
-  console.log(`
+  logger.info(`
 Bridge Watch — Database Migration CLI
 
 Usage:

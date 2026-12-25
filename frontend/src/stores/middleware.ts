@@ -22,10 +22,10 @@ const loggerImpl: LoggerImpl = (f, name) => (set, get, store) => {
     const action = (args as unknown[])[2];
 
     if (typeof window !== "undefined" && process.env.NODE_ENV === "development") {
-      console.group(`[Zustand] ${name || "Store"} - ${action || "action"}`);
-      console.log("Previous state:", prevState);
-      console.log("Next state:", nextState);
-      console.groupEnd();
+      console.debug(
+        `[Zustand] ${name || "Store"} - ${action || "action"}`,
+        { prevState, nextState }
+      );
     }
   };
 

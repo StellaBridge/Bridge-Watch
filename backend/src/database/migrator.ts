@@ -164,7 +164,7 @@ export class Migrator {
     }
 
     logger.info(`[DRY RUN] Would apply ${pendingNames.length} migration(s):`);
-    pendingNames.forEach((name, i) => console.log(`  ${i + 1}. ${name}`));
+    pendingNames.forEach((name, i) => logger.info(`  ${i + 1}. ${name}`));
     logger.info("[DRY RUN] No changes were made to the database.");
   }
 
@@ -270,7 +270,7 @@ export async function down(knex: Knex): Promise<void> {
     }
 
     logger.error(`Migration validation failed: ${errors.length} error(s) found.`);
-    errors.forEach((e) => console.error(`  ✗ ${e}`));
+    errors.forEach((e) => logger.error(`  ✗ ${e}`));
     return false;
   }
 
@@ -298,15 +298,15 @@ export async function down(knex: Knex): Promise<void> {
     const col = (s: unknown, w: number) => String(s).slice(0, w).padEnd(w);
     const hr = "-".repeat(86);
 
-    console.log("\nMigration History:");
-    console.log(hr);
-    console.log(
+    logger.info("\nMigration History:");
+    logger.info(hr);
+    logger.info(
       col("ID", 6) + col("Batch", 8) + col("Name", 52) + "Applied At"
     );
-    console.log(hr);
+    logger.info(hr);
 
     for (const row of rows) {
-      console.log(
+      logger.info(
         col(String(row.id), 6) +
           col(String(row.batch), 8) +
           col(row.name, 52) +
@@ -314,8 +314,8 @@ export async function down(knex: Knex): Promise<void> {
       );
     }
 
-    console.log(hr);
-    console.log(`Total: ${rows.length} migration(s) applied.\n`);
+    logger.info(hr);
+    logger.info(`Total: ${rows.length} migration(s) applied.\n`);
 
     return rows;
   }
@@ -362,10 +362,10 @@ export async function down(knex: Knex): Promise<void> {
     const hr = "=".repeat(86);
     const div = "-".repeat(86);
 
-    console.log(`\nMigration Status  [env: ${this.env}]`);
-    console.log(hr);
-    console.log(col("Status", 12) + col("Batch", 8) + col("Name", 48) + "Applied At");
-    console.log(div);
+    logger.info(`\nMigration Status  [env: ${this.env}]`);
+    logger.info(hr);
+    logger.info(col("Status", 12) + col("Batch", 8) + col("Name", 48) + "Applied At");
+    logger.info(div);
 
     for (const r of records) {
       const status = r.status === "applied" ? "✓ applied" : "  pending";
@@ -373,10 +373,10 @@ export async function down(knex: Knex): Promise<void> {
       const appliedAt = r.migration_time
         ? new Date(r.migration_time).toISOString()
         : "-";
-      console.log(col(status, 12) + col(batch, 8) + col(r.name, 48) + appliedAt);
+      logger.info(col(status, 12) + col(batch, 8) + col(r.name, 48) + appliedAt);
     }
 
-    console.log(hr);
-    console.log(`Applied: ${applied.length}   Pending: ${pending.length}\n`);
+    logger.info(hr);
+    logger.info(`Applied: ${applied.length}   Pending: ${pending.length}\n`);
   }
 }

@@ -17,6 +17,12 @@ declare module "fastify" {
      */
     samplingDecision?: boolean;
     tenantContext?: TenantContext;
+    /** Set by the validation middleware when validation is skipped for a request. */
+    skipValidation?: boolean;
+    /** Result of the most recent validation middleware run for a request. */
+    validationResult?: import("../services/validation.service.js").ValidationResult;
+    /** Normalized body produced by the validation service. */
+    normalizedBody?: unknown;
   }
 
   interface FastifySchema {

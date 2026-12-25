@@ -239,11 +239,11 @@ export function generateSnippet(
   if (endpoint.method === "WS") {
     const wsUrl = url.replace("https://", "wss://");
     if (lang === "curl") return `# WebSocket — use wscat\nwscat -c ${wsUrl}`;
-    if (lang === "js") return `const ws = new WebSocket("${wsUrl}");\nws.onmessage = (e) => console.log(JSON.parse(e.data));`;
+    if (lang === "js") return `const ws = new WebSocket("${wsUrl}");\nws.onmessage = (e) => console.info(JSON.parse(e.data));`;
     return `import websocket, json\nws = websocket.create_connection("${wsUrl}")\nprint(json.loads(ws.recv()))`;
   }
 
   if (lang === "curl") return `curl -X ${endpoint.method} "${url}" \\\n  -H "Accept: application/json"`;
-  if (lang === "js") return `const res = await fetch("${url}");\nconst data = await res.json();\nconsole.log(data);`;
+  if (lang === "js") return `const res = await fetch("${url}");\nconst data = await res.json();\nconsole.info(data);`;
   return `import requests\nres = requests.get("${url}")\nprint(res.json())`;
 }

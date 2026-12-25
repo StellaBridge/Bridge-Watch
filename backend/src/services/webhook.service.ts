@@ -1,6 +1,4 @@
 import crypto from "crypto";
-import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import { EventEmitter } from "events";
 import { getDatabase } from "../database/connection.js";
 import { logger } from "../utils/logger.js";
@@ -11,92 +9,14 @@ import type { BatchBufferStatus } from "./webhookBatchBuffer.service.js";
 import { redactionService } from "../privacy/redaction.service.js";
 import { redactionDecisionService } from "../privacy/redactionDecision.service.js";
 import { retryPolicyService } from "./retryPolicy.service.js";
+import { webhookSignerService } from "./webhookSigner.service.js";
+import {
+  webhookDispatcherService,
+  validateWebhookUrl,
+} from "./webhookDispatcher.service.js";
+import type { WebhookDeliveryAttemptLogParams } from "./webhookDispatcher.service.js";
 
-const fetch = globalThis.fetch;
-
-type AddressLookup = (
-  hostname: string
-) => Promise<Array<{ address: string; family: number }>>;
-
-const defaultAddressLookup: AddressLookup = (hostname) =>
-  lookup(hostname, { all: true, verbatim: true });
-
-function isBlockedAddress(address: string): boolean {
-  const normalized = address.toLowerCase().split("%")[0];
-  if (isIP(normalized) === 4) {
-    const [a, b] = normalized.split(".").map(Number);
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      a >= 224
-    );
-  }
-
-  if (isIP(normalized) === 6) {
-    return (
-      normalized === "::" ||
-      normalized === "::1" ||
-      normalized.startsWith("fc") ||
-      normalized.startsWith("fd") ||
-      normalized.startsWith("fe8") ||
-      normalized.startsWith("fe9") ||
-      normalized.startsWith("fea") ||
-      normalized.startsWith("feb") ||
-      normalized.startsWith("::ffff:")
-    );
-  }
-
-  return true;
-}
-
-/** Resolve and reject webhook destinations that could reach non-public networks. */
-export async function validateWebhookUrl(
-  rawUrl: string,
-  options: { nodeEnv?: string; lookupAddresses?: AddressLookup } = {}
-): Promise<URL> {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error("Webhook URL must be a valid absolute URL");
-  }
-
-  const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
-  const allowedProtocols = nodeEnv === "production" ? ["https:"] : ["https:", "http:"];
-  if (!allowedProtocols.includes(parsed.protocol)) {
-    throw new Error(
-      nodeEnv === "production"
-        ? "Webhook URL must use HTTPS in production"
-        : "Webhook URL must use HTTP or HTTPS"
-    );
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error("Webhook URL must not include credentials");
-  }
-
-  const hostname = parsed.hostname
-    .toLowerCase()
-    .replace(/\.$/, "")
-    .replace(/^\[|\]$/g, "");
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) {
-    throw new Error("Webhook URL must resolve to a public address");
-  }
-
-  const literalFamily = isIP(hostname);
-  const addresses = literalFamily
-    ? [{ address: hostname, family: literalFamily }]
-    : await (options.lookupAddresses ?? defaultAddressLookup)(hostname);
-  if (addresses.length === 0 || addresses.some(({ address }) => isBlockedAddress(address))) {
-    throw new Error("Webhook URL must resolve only to public addresses");
-  }
-
-  return parsed;
-}
+export { validateWebhookUrl };
 
 // =============================================================================
 // TYPES & INTERFACES
@@ -314,34 +234,22 @@ export class WebhookService extends EventEmitter {
   }
 
   // ---------------------------------------------------------------------------
-  // HMAC SIGNING
+  // HMAC SIGNING (delegated to WebhookSignerService)
   // ---------------------------------------------------------------------------
 
   public generateSecret(): string {
-    return crypto.randomBytes(32).toString("hex");
+    return webhookSignerService.generateSecret();
   }
 
   public signPayload(payload: string, secret: string, timestamp: number): string {
-    const signaturePayload = `${timestamp}.${payload}`;
-    return crypto
-      .createHmac("sha256", secret)
-      .update(signaturePayload)
-      .digest("hex");
+    return webhookSignerService.signPayload(payload, secret, timestamp);
   }
 
   public generateSignatureHeaders(
     payload: string,
     secret: string
   ): Record<string, string> {
-    const timestamp = Date.now();
-    const signature = this.signPayload(payload, secret, timestamp);
-
-    return {
-      "Content-Type": "application/json",
-      "X-Webhook-Signature": signature,
-      "X-Webhook-Timestamp": timestamp.toString(),
-      "X-Webhook-Event-Id": crypto.randomUUID(),
-    };
+    return webhookSignerService.generateSignatureHeaders(payload, secret);
   }
 
   public verifySignature(
@@ -351,19 +259,12 @@ export class WebhookService extends EventEmitter {
     secret: string,
     toleranceMs: number = 300000 // 5 minutes
   ): boolean {
-    const ts = parseInt(timestamp, 10);
-    const now = Date.now();
-
-    // Check timestamp tolerance to prevent replay attacks
-    if (Math.abs(now - ts) > toleranceMs) {
-      logger.warn({ timestamp: ts, now, toleranceMs }, "Webhook signature timestamp outside tolerance");
-      return false;
-    }
-
-    const expectedSignature = this.signPayload(payload, secret, ts);
-    return crypto.timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(expectedSignature)
+    return webhookSignerService.verifySignature(
+      payload,
+      signature,
+      timestamp,
+      secret,
+      toleranceMs
     );
   }
 
@@ -396,28 +297,15 @@ export class WebhookService extends EventEmitter {
   }
 
   // ---------------------------------------------------------------------------
-  // SECRET ROTATION
+  // SECRET ROTATION (delegated to WebhookSignerService)
   // ---------------------------------------------------------------------------
 
   public async rotateSecret(webhookEndpointId: string): Promise<string> {
-    const db = getDatabase();
-    const newSecret = this.generateSecret();
-
-    await db("webhook_endpoints")
-      .where("id", webhookEndpointId)
-      .update({
-        secret: newSecret,
-        secret_rotated_at: new Date(),
-        updated_at: new Date(),
-      });
-
-    logger.info({ webhookEndpointId }, "Webhook secret rotated successfully");
-
-    return newSecret;
+    return webhookSignerService.rotateSecret(webhookEndpointId);
   }
 
   public getActiveSecret(webhookEndpoint: WebhookEndpoint): string {
-    return webhookEndpoint.secret;
+    return webhookSignerService.getActiveSecret(webhookEndpoint);
   }
 
   // ---------------------------------------------------------------------------
@@ -1211,87 +1099,19 @@ export class WebhookService extends EventEmitter {
       );
     }
 
-    const payloadString = JSON.stringify(payload);
-    const signatureHeaders = this.generateSignatureHeaders(payloadString, endpoint.secret);
-
-    // Merge custom headers
-    const headers = {
-      ...signatureHeaders,
-      ...endpoint.customHeaders,
-      "User-Agent": "BridgeWatch-Webhook/1.0",
-    };
-
-    const startTime = Date.now();
-
-    try {
-      await validateWebhookUrl(endpoint.url);
-      const response = await fetch(endpoint.url, {
-        method: "POST",
-        headers,
-        body: payloadString,
-        redirect: "manual",
-        signal: AbortSignal.timeout(30000), // 30s timeout
-      });
-
-      const durationMs = Date.now() - startTime;
-      const responseBody = await response.text();
-
-      // Log the delivery attempt
-      await this.logDeliveryAttempt({
-        webhookEndpointId,
-        webhookDeliveryId: deliveryId,
+    return webhookDispatcherService.deliver(
+      endpoint,
+      {
+        deliveryId,
         eventType,
-        requestHeaders: headers,
-        requestBody: payloadString,
-        responseStatus: response.status,
-        responseBody,
-        durationMs,
+        payload,
         attemptNumber: job.attemptsMade + 1,
-      });
-
-      if (!response.ok) {
-        // 401/403 almost always means the subscriber cannot verify our
-        // HMAC-SHA256 signature (out-of-sync secret) or rejects our auth.
-        // Track consecutive auth failures for owner alerting + auto-pause.
-        if (response.status === 401 || response.status === 403) {
-          await this.recordSignatureFailure(
-            webhookEndpointId,
-            response.status,
-            `HTTP ${response.status}: ${responseBody.substring(0, 500)}`,
-          );
-        }
-        throw new Error(`HTTP ${response.status}: ${responseBody.substring(0, 500)}`);
+      },
+      {
+        recordSignatureFailure: (id, statusCode, detail) =>
+          this.recordSignatureFailure(id, statusCode, detail),
       }
-
-      // Update delivery status
-      await this.updateDeliveryStatusFromResponse(deliveryId, response.status, responseBody);
-
-      logger.info(
-        { deliveryId, status: response.status, durationMs },
-        "Webhook delivered successfully"
-      );
-
-      return { status: response.status, body: responseBody };
-    } catch (error) {
-      const durationMs = Date.now() - startTime;
-      const errorMessage = error instanceof Error ? error.message : "Unknown error";
-
-      // Log the failed attempt
-      await this.logDeliveryAttempt({
-        webhookEndpointId,
-        webhookDeliveryId: deliveryId,
-        eventType,
-        requestHeaders: headers,
-        requestBody: payloadString,
-        responseStatus: null,
-        responseBody: null,
-        durationMs,
-        attemptNumber: job.attemptsMade + 1,
-        errorMessage,
-      });
-
-      throw error;
-    }
+    );
   }
 
   public async updateDeliveryStatus(
@@ -1356,22 +1176,6 @@ export class WebhookService extends EventEmitter {
     }
   }
 
-  private async updateDeliveryStatusFromResponse(
-    deliveryId: string,
-    responseStatus: number,
-    responseBody: string
-  ): Promise<void> {
-    const db = getDatabase();
-    await db("webhook_deliveries")
-      .where("id", deliveryId)
-      .update({
-        status: "success",
-        response_status: responseStatus,
-        response_body: responseBody,
-        last_attempt_at: new Date(),
-      });
-  }
-
   public async getDelivery(deliveryId: string): Promise<WebhookDelivery | null> {
     const db = getDatabase();
     const delivery = await db("webhook_deliveries")
@@ -1405,72 +1209,8 @@ export class WebhookService extends EventEmitter {
   // DELIVERY LOGGING
   // ---------------------------------------------------------------------------
 
-  public async logDeliveryAttempt(params: {
-    webhookEndpointId: string;
-    webhookDeliveryId: string;
-    eventType: WebhookEventType;
-    requestHeaders: Record<string, string>;
-    requestBody: string;
-    responseStatus: number | null;
-    responseBody: string | null;
-    durationMs: number;
-    attemptNumber: number;
-    errorMessage?: string;
-  }): Promise<void> {
-    const db = getDatabase();
-    const payload = {
-      id: crypto.randomUUID(),
-      webhook_endpoint_id: params.webhookEndpointId,
-      webhook_delivery_id: params.webhookDeliveryId,
-      event_type: params.eventType,
-      request_headers: JSON.stringify(params.requestHeaders),
-      request_body: params.requestBody,
-      response_status: params.responseStatus,
-      response_body: params.responseBody,
-      duration_ms: params.durationMs,
-      attempt_number: params.attemptNumber,
-      error_message: params.errorMessage || null,
-      created_at: new Date(),
-    };
-
-    try {
-      await db("webhook_delivery_logs")
-        .insert(payload)
-        .onConflict(["webhook_delivery_id", "attempt_number"])
-        .merge({
-          request_headers: payload.request_headers,
-          request_body: payload.request_body,
-          response_status: payload.response_status,
-          response_body: payload.response_body,
-          duration_ms: payload.duration_ms,
-          error_message: payload.error_message,
-          created_at: payload.created_at,
-        });
-    } catch (error: any) {
-      const isUniqueViolation =
-        error?.code === "23505" || /duplicate|unique/i.test(error?.message ?? "");
-      if (isUniqueViolation) {
-        logger.warn(
-          { webhookDeliveryId: params.webhookDeliveryId, attemptNumber: params.attemptNumber },
-          "Delivery log unique collision, resolving via upsert"
-        );
-        await db("webhook_delivery_logs")
-          .where({
-            webhook_delivery_id: params.webhookDeliveryId,
-            attempt_number: params.attemptNumber,
-          })
-          .update({
-            request_headers: payload.request_headers,
-            request_body: payload.request_body,
-            response_status: payload.response_status,
-            response_body: payload.response_body,
-            duration_ms: payload.duration_ms,
-            error_message: payload.error_message,
-          });
-        return;
-      }
-      throw error;
-    }
+  public async logDeliveryAttempt(params: WebhookDeliveryAttemptLogParams): Promise<void> {
+    return webhookDispatcherService.logDeliveryAttempt(params);
   }
 
   public async getDeliveryLogs(
@@ -1539,52 +1279,7 @@ export class WebhookService extends EventEmitter {
       throw new Error(`Webhook endpoint not found: ${webhookEndpointId}`);
     }
 
-    const testPayload = {
-      eventType: "test",
-      timestamp: new Date().toISOString(),
-      data: {
-        message: "This is a test webhook delivery from BridgeWatch",
-        webhookEndpointId,
-        test: true,
-      },
-    };
-
-    const payloadString = JSON.stringify(testPayload);
-    const signatureHeaders = this.generateSignatureHeaders(payloadString, endpoint.secret);
-    const headers = {
-      ...signatureHeaders,
-      ...endpoint.customHeaders,
-      "User-Agent": "BridgeWatch-Webhook/1.0",
-    };
-
-    const startTime = Date.now();
-
-    try {
-      await validateWebhookUrl(endpoint.url);
-      const response = await fetch(endpoint.url, {
-        method: "POST",
-        headers,
-        body: payloadString,
-        redirect: "manual",
-        signal: AbortSignal.timeout(30000),
-      });
-
-      const durationMs = Date.now() - startTime;
-      const responseBody = await response.text();
-
-      return {
-        success: response.ok,
-        status: response.status,
-        durationMs,
-      };
-    } catch (error) {
-      const durationMs = Date.now() - startTime;
-      return {
-        success: false,
-        durationMs,
-        error: error instanceof Error ? error.message : "Unknown error",
-      };
-    }
+    return webhookDispatcherService.sendTestDelivery(endpoint);
   }
 
   // ---------------------------------------------------------------------------

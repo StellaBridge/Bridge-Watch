@@ -393,12 +393,8 @@ export class TracedLogger {
         break;
     }
 
-    if (config.NODE_ENV === "test") {
-      if (entry.level === "error" || entry.level === "fatal") {
-        console.error(entry.message);
-      } else {
-        console.log(entry.message);
-      }
+    if (config.NODE_ENV === "test" && (entry.level === "error" || entry.level === "fatal")) {
+      console.error(entry.message);
     }
   }
 }
